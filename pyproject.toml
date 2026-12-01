@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "md-to-pdf"
+version = "0.1.0"
+description = "Markdown to PDF converter with MathJax, Mermaid, Pygments, and Obsidian support"
+requires-python = ">=3.11"
+dependencies = [
+    "markdown>=3.6",
+    "pygments>=2.17",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pypdf>=5.0",
+]
+
+[project.scripts]
+md2pdf = "md_to_pdf.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/md_to_pdf"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+markers = [
+    "pdf: full end-to-end PDF generation tests via headless browser",
+]
