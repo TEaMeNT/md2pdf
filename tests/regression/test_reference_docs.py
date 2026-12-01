@@ -43,7 +43,7 @@ def test_reference_html_invariants(doc_key: str, doc_spec: dict):
     assert actual["math_inline_count"] == expected_html["math_inline_count"]
     assert actual["base64_images_count"] == expected_html["base64_images_count"]
     assert actual["html_sha256"] == expected_html["html_sha256"], (
-        f"HTML для {doc_key} отличается от baseline (Этап 0 требует 100% совпадения)"
+        f"HTML для {doc_key} отличается от baseline.json"
     )
 
 

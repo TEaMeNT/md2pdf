@@ -9,7 +9,7 @@ from typing import Any
 from pypdf import PdfReader
 
 UNEXPANDED_TOKEN_RE = re.compile(
-    r"XQ(?:MERMAIDBLOCK|CODEBLOCK|MATHDISPLAY|MATHINLINE|CALLOUTBLOCK)\d+X"
+    r"XQ[A-Za-z0-9]*(?:MERMAIDBLOCK|CODEBLOCK|MATHDISPLAY|MATHINLINE|CALLOUTBLOCK)\d+X"
 )
 RAW_MERMAID_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("graph TD", re.compile(r"\bgraph\s+TD\b")),
@@ -22,7 +22,7 @@ RAW_MERMAID_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 def extract_headings_from_html(full_html: str) -> list[str]:
     """Извлекает текстовые заголовки H1..H6 из HTML-документа."""
-    body_match = re.search(r"<body>([\s\S]*?)</body>", full_html, flags=re.IGNORECASE)
+    body_match = re.search(r"<body\b[^>]*>([\s\S]*?)</body>", full_html, flags=re.IGNORECASE)
     body = body_match.group(1) if body_match else full_html
     headings: list[str] = []
     for _level, inner in re.findall(r"<h([1-6])[^>]*>([\s\S]*?)</h\1>", body, flags=re.IGNORECASE):
@@ -35,7 +35,7 @@ def extract_headings_from_html(full_html: str) -> list[str]:
 
 def extract_html_metrics(full_html: str, image_warnings: list[str] | None = None) -> dict[str, Any]:
     """Извлекает структурные метрики и инварианты из сгенерированного HTML."""
-    body_match = re.search(r"<body>([\s\S]*?)</body>", full_html, flags=re.IGNORECASE)
+    body_match = re.search(r"<body\b[^>]*>([\s\S]*?)</body>", full_html, flags=re.IGNORECASE)
     body = body_match.group(1) if body_match else full_html
     headings = extract_headings_from_html(full_html)
     return {

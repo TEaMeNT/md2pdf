@@ -1,9 +1,18 @@
+from __future__ import annotations
+
+import html as html_lib
 import os
 import re
+from typing import Callable
 import markdown
 
-from md_to_pdf.pipeline.lists import fix_loose_lists, fix_nested_list_indent
+from md_to_pdf.pipeline.lists import (
+    _update_fence_state,
+    fix_loose_lists,
+    fix_nested_list_indent,
+)
 from md_to_pdf.pipeline.postprocess import gfm_slugify
+from md_to_pdf.pipeline.protection import TokenVault, _INLINE_CODE_RE
 
 # Настройки оформления Obsidian Callouts / GitHub Alerts
 CALLOUT_TYPES = {
@@ -48,7 +57,7 @@ CALLOUT_ICONS = {
 }
 
 
-def convert_obsidian_inline(text):
+def convert_obsidian_inline(text: str) -> str:
     """
     Преобразует инлайн-синтаксис Obsidian (вызывается ПОСЛЕ маскировки кода и формул):
     - Комментарии %%...%% удаляются.
@@ -60,23 +69,46 @@ def convert_obsidian_inline(text):
     # 1. Комментарии Obsidian %%...%%
     text = re.sub(r'%%[\s\S]*?%%', '', text)
 
-    # 2. Встроенные картинки/файлы Obsidian ![[target|meta]]
-    def embed_repl(m):
+    # 2. Встроенные картинки/файлы Obsidian ![[target|meta]] и ![[target|alt|width]]
+    def embed_repl(m: re.Match[str]) -> str:
         target = m.group(1).strip()
         meta = (m.group(2) or '').strip()
+
+        def format_md_target(raw_target: str) -> str:
+            if any(ch in raw_target for ch in (' ', '(', ')')):
+                return f'<{raw_target}>'
+            return raw_target
+
         if meta:
-            dim = re.match(r'^(\d+)(?:x(\d+))?$', meta)
+            alt_override: str | None = None
+            dim_candidate = meta
+            if '|' in meta:
+                left, right = meta.rsplit('|', 1)
+                if re.match(r'^(\d+)(?:x(\d+))?$', right.strip()):
+                    alt_override = left.strip()
+                    dim_candidate = right.strip()
+
+            dim = re.match(r'^(\d+)(?:x(\d+))?$', dim_candidate)
             if dim:
                 width = dim.group(1)
-                return f'<img src="{target}" style="max-width:{width}px;" alt="{os.path.basename(target)}">'
-            return f'![{meta}]({target})'
-        return f'![{os.path.basename(target)}]({target})'
+                height = dim.group(2)
+                esc_target = html_lib.escape(target, quote=True)
+                alt_source = alt_override if alt_override is not None else os.path.basename(target)
+                esc_alt = html_lib.escape(alt_source, quote=True)
+                style = f'width:{width}px; max-width:95%;'
+                if height:
+                    style += f' height:{height}px;'
+                return f'<img src="{esc_target}" style="{style}" alt="{esc_alt}">'
+            esc_alt_md = html_lib.escape(meta, quote=False)
+            return f'![{esc_alt_md}]({format_md_target(target)})'
+        alt_text = html_lib.escape(os.path.basename(target), quote=False)
+        return f'![{alt_text}]({format_md_target(target)})'
 
     text = re.sub(r'!\[\[([^\]|\n]+?)(?:\|([^\]\n]+))?\]\]', embed_repl, text)
 
     # 3. Wikilinks [[...]]
     # Убираем дублирование номера в нумерованных списках вида "1. [[#1. Заголовок]]"
-    def numbered_wikilink_repl(m):
+    def numbered_wikilink_repl(m: re.Match[str]) -> str:
         indent = m.group(1)
         num = m.group(2)
         delim = m.group(3)
@@ -85,7 +117,8 @@ def convert_obsidian_inline(text):
             heading = raw.lstrip('#').strip()
             slug = gfm_slugify(heading)
             label = re.sub(rf'^{re.escape(num)}[.)]\s+', '', heading)
-            return f'{indent}{num}{delim} [{label}](#{slug})'
+            esc_label = html_lib.escape(label, quote=False)
+            return f'{indent}{num}{delim} [{esc_label}](#{slug})'
         return m.group(0)
 
     text = re.sub(
@@ -95,7 +128,7 @@ def convert_obsidian_inline(text):
         flags=re.MULTILINE,
     )
 
-    def wikilink_repl(m):
+    def wikilink_repl(m: re.Match[str]) -> str:
         raw = m.group(1).strip()
         if '|' in raw:
             target, alias = raw.split('|', 1)
@@ -106,7 +139,7 @@ def convert_obsidian_inline(text):
 
         if target.startswith('#'):
             heading = target.lstrip('#').strip()
-            label = alias or heading
+            label = html_lib.escape(alias or heading, quote=False)
             slug = gfm_slugify(heading)
             return f'[{label}](#{slug})'
 
@@ -115,7 +148,7 @@ def convert_obsidian_inline(text):
             label = alias or f'{note.strip()} › {heading.strip()}'
         else:
             label = alias or target
-        return f'<span class="obsidian-wikilink">{label}</span>'
+        return f'<span class="obsidian-wikilink">{html_lib.escape(label)}</span>'
 
     text = re.sub(r'\[\[([^\]\n]+)\]\]', wikilink_repl, text)
 
@@ -125,69 +158,149 @@ def convert_obsidian_inline(text):
     return text
 
 
-def extract_obsidian_callouts(text):
+_UNESCAPED_DISPLAY_DOLLARS_RE = re.compile(r'(?<!\\)(?:\\\\)*(?<!\$)\$\$(?!\$)')
+
+
+def _count_unescaped_display_dollars(line: str) -> int:
+    """Подсчитывает количество неэкранированных $$ в строке вне инлайн-кода."""
+    without_code = _INLINE_CODE_RE.sub('', line)
+    return len(_UNESCAPED_DISPLAY_DOLLARS_RE.findall(without_code))
+
+
+def extract_obsidian_callouts(
+    text: str,
+    *,
+    vault: TokenVault | None = None,
+) -> tuple[str, dict[str, tuple[str, str, str]]]:
     """
     Извлекает Obsidian Callouts / GitHub Alerts вида:
         > [!type]+/- Заголовок
         > Текст блока...
-    Обычные цитаты (> текст без [!type]) НЕ затрагиваются.
+    Обычные цитаты (> текст без [!type]) и fenced-блоки кода (``` / ~~~) НЕ затрагиваются.
+    Сохраняет ведущий отступ callout (например, внутри элементов списка).
     Возвращает (text_with_tokens, callout_dict).
     """
     callout_header_re = re.compile(
-        r'^[ \t]*>[ \t]*\[!([A-Za-z0-9_-]+)\]([+-])?(?:[ \t]+(.*?))?[ \t]*$'
+        r'^([ \t]*)>[ \t]*\[!([A-Za-z0-9_-]+)\]([+-])?(?:[ \t]+(.*?))?[ \t]*$'
     )
     blockquote_line_re = re.compile(r'^[ \t]*>(?:[ \t]?(.*))?$')
 
     lines = text.split('\n')
-    out_lines = []
-    callouts = {}
+    out_lines: list[str] = []
+    callouts: dict[str, tuple[str, str, str]] = {}
     idx = 0
     n = len(lines)
+    active_fence: tuple[str, int] | None = None
+    in_display_math = False
 
     while idx < n:
-        m = callout_header_re.match(lines[idx])
-        if not m:
-            out_lines.append(lines[idx])
+        line = lines[idx]
+        line_clean = line.rstrip('\r')
+
+        if not in_display_math:
+            is_fence, active_fence = _update_fence_state(
+                line_clean, active_fence, allow_blockquote=False
+            )
+            if is_fence or active_fence is not None:
+                out_lines.append(line)
+                idx += 1
+                continue
+
+        was_in_display_math = in_display_math
+        dollar_pairs = _count_unescaped_display_dollars(line_clean)
+        if dollar_pairs % 2 == 1:
+            in_display_math = not in_display_math
+
+        if was_in_display_math or in_display_math:
+            out_lines.append(line)
             idx += 1
             continue
 
-        ctype = m.group(1).lower()
-        raw_title = (m.group(3) or '').strip()
+        m = callout_header_re.match(line_clean)
+        if not m:
+            out_lines.append(line)
+            idx += 1
+            continue
+
+        leading_indent = m.group(1)
+        ctype = m.group(2).lower()
+        raw_title = (m.group(4) or '').strip()
         idx += 1
 
-        body_lines = []
+        body_lines: list[str] = []
+        inner_fence: tuple[str, int] | None = None
         while idx < n:
-            bm = blockquote_line_re.match(lines[idx])
+            cur_clean = lines[idx].rstrip('\r')
+            if inner_fence is None and callout_header_re.match(cur_clean):
+                break
+            bm = blockquote_line_re.match(cur_clean)
             if not bm:
                 break
-            body_lines.append(bm.group(1) if bm.group(1) is not None else '')
+            inner_line = bm.group(1) if bm.group(1) is not None else ''
+            _, inner_fence = _update_fence_state(
+                inner_line, inner_fence, allow_blockquote=False
+            )
+            body_lines.append(inner_line)
             idx += 1
 
-        token = f"XQCALLOUTBLOCK{len(callouts)}X"
-        callouts[token] = (ctype, raw_title, '\n'.join(body_lines))
-        # Окружаем токен пустыми строками, чтобы Markdown не склеил его с соседним абзацем
+        payload = (ctype, raw_title, '\n'.join(body_lines))
+        if vault is not None:
+            token = vault.register_callout(payload)
+        else:
+            token = f"XQCALLOUTBLOCK{len(callouts)}X"
+        callouts[token] = payload
+        # Окружаем токен пустыми строками, чтобы Markdown не склеил его с соседним абзацем,
+        # сохраняя ведущий отступ callout (например, внутри элементов списка).
         if out_lines and out_lines[-1].strip() != '':
             out_lines.append('')
-        out_lines.append(token)
+        out_lines.append(f"{leading_indent}{token}")
         out_lines.append('')
 
     return '\n'.join(out_lines), callouts
 
 
-def render_callout(ctype, raw_title, body_md, *, restore_code, extensions, extension_configs):
-    """Рендерит извлечённый Obsidian Callout с сохранением Markdown, кода и формул внутри."""
+def render_callout(
+    ctype: str,
+    raw_title: str,
+    body_md: str,
+    *,
+    restore_code: Callable[[str], str] | None = None,
+    extensions: list[str],
+    extension_configs: dict,
+    vault: TokenVault | None = None,
+    render_segment: Callable[[str], str] | None = None,
+) -> str:
+    """Рендерит извлечённый Obsidian Callout с сохранением Markdown, кода, Mermaid, формул и вложенных callouts."""
     theme, default_title = CALLOUT_TYPES.get(ctype, ('info', ctype.capitalize()))
     icon_svg = CALLOUT_ICONS.get(theme, CALLOUT_ICONS['info'])
 
-    title_src = restore_code(raw_title) if raw_title else default_title
-    title_html = markdown.markdown(title_src, extensions=['extra'])
-    title_html = re.sub(r'^<p>([\s\S]*)</p>$', r'\1', title_html.strip())
+    if raw_title:
+        if vault is not None:
+            title_src = vault.mask_text(raw_title)
+            title_src = convert_obsidian_inline(title_src)
+            title_src = re.sub(r'(?<!\\)((?:\\\\)*)\\\$', r'\1$', title_src)
+            title_src = vault.restore_code(title_src)
+        elif restore_code is not None:
+            title_src = restore_code(raw_title)
+        else:
+            title_src = raw_title
+        title_html = markdown.markdown(title_src, extensions=['extra'])
+        title_html = re.sub(r'^<p>([\s\S]*)</p>$', r'\1', title_html.strip())
+    else:
+        title_html = html_lib.escape(default_title)
 
-    body_norm = fix_loose_lists(fix_nested_list_indent(body_md))
-    body_norm = restore_code(body_norm)
-    body_html = markdown.markdown(
-        body_norm, extensions=extensions, extension_configs=extension_configs
-    ) if body_norm.strip() else ''
+    if body_md.strip():
+        if render_segment is not None:
+            body_html = render_segment(body_md)
+        else:
+            body_norm = fix_loose_lists(fix_nested_list_indent(body_md))
+            if restore_code is not None:
+                body_norm = restore_code(body_norm)
+            body_html = markdown.markdown(
+                body_norm, extensions=extensions, extension_configs=extension_configs
+            )
+    else:
+        body_html = ''
 
     return (
         f'<div class="callout callout-{theme}">'

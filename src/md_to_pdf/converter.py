@@ -69,10 +69,8 @@ def convert_md_to_pdf(
     print(f"Чтение файла: {abs_md_path}")
     full_html, has_mermaid, warnings = render_markdown_file_to_html(abs_md_path)
 
-    temp_html_path = os.path.splitext(abs_md_path)[0] + "_temp_export.html"
     render_html_to_pdf(
         full_html,
-        temp_html_path,
         abs_pdf_path,
         has_mermaid=has_mermaid,
         browser_path=browser_path,

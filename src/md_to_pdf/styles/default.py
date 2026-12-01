@@ -66,10 +66,10 @@ DOCUMENT_CSS_TEMPLATE = """        @page {{
             margin-bottom: 4px;
         }}
 
-        /* Картинки: строгое сохранение пропорций без искажений */
+        /* Картинки: сохранение пропорций и поддержка явной ширины из Obsidian (не шире 95% листа) */
         img {{
-            max-width: 95% !important;
-            height: auto !important;
+            max-width: 95%;
+            height: auto;
             display: block;
             margin: 18px auto;
             border-radius: 6px;
@@ -79,20 +79,29 @@ DOCUMENT_CSS_TEMPLATE = """        @page {{
             object-fit: contain;
         }}
 
-        /* Таблицы */
+        /* Таблицы: разрешаем разрыв длинных таблиц с повтором шапки и переносом длинных слов */
         table {{
             border-collapse: collapse;
             width: 100%;
             margin: 16px 0;
+            font-size: 10pt;
+        }}
+
+        thead {{
+            display: table-header-group;
+        }}
+
+        tr {{
             page-break-inside: avoid;
             break-inside: avoid;
-            font-size: 10pt;
         }}
 
         th, td {{
             border: 1px solid #dfe2e5;
             padding: 8px 12px;
             text-align: left;
+            overflow-wrap: break-word;
+            word-wrap: break-word;
         }}
 
         th {{
@@ -104,6 +113,12 @@ DOCUMENT_CSS_TEMPLATE = """        @page {{
             background-color: #fafbfc;
         }}
 
+        /* Умная пагинация: короткие блоки удерживаются целиком, длинные аккуратно разрываются */
+        .keep-together {{
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }}
+
         /* Блоки кода: автоматический перенос длинных строк без полос прокрутки */
         .codehilite, pre {{
             background-color: #f8fafc !important;
@@ -113,8 +128,8 @@ DOCUMENT_CSS_TEMPLATE = """        @page {{
             font-size: 9.5pt;
             line-height: 1.45;
             font-family: Consolas, "Fira Code", "Liberation Mono", Menlo, Courier, monospace;
-            page-break-inside: avoid;
-            break-inside: avoid;
+            orphans: 3;
+            widows: 3;
             margin: 16px 0;
             white-space: pre-wrap !important;
             word-break: break-word !important;
@@ -209,9 +224,8 @@ DOCUMENT_CSS_TEMPLATE = """        @page {{
             border: 1px solid #d0d7de;
             border-left-width: 4px;
             background-color: #f8fafc;
-            overflow: hidden;
-            page-break-inside: avoid;
-            break-inside: avoid;
+            orphans: 3;
+            widows: 3;
         }}
 
         .callout-title {{
@@ -222,6 +236,7 @@ DOCUMENT_CSS_TEMPLATE = """        @page {{
             font-weight: 600;
             font-size: 10.5pt;
             line-height: 1.35;
+            border-radius: 2px 5px 0 0;
             page-break-after: avoid;
             break-after: avoid;
         }}
@@ -235,6 +250,8 @@ DOCUMENT_CSS_TEMPLATE = """        @page {{
         .callout-body {{
             padding: 6px 14px 10px 14px;
             color: #24292e;
+            orphans: 3;
+            widows: 3;
         }}
 
         .callout-body > :first-child {{
@@ -245,29 +262,33 @@ DOCUMENT_CSS_TEMPLATE = """        @page {{
             margin-bottom: 0;
         }}
 
-        .callout-info      {{ border-left-color: #0969da; background-color: #f4f8ff; border-color: #d0e1fd; border-left-color: #0969da; }}
-        .callout-info      .callout-title {{ color: #0550ae; background-color: #e8f2ff; }}
+        .callout-body > .callout {{
+            margin: 10px 0;
+        }}
 
-        .callout-tip       {{ border-left-color: #1a7f37; background-color: #f3fbf5; border-color: #ccead4; border-left-color: #1a7f37; }}
-        .callout-tip       .callout-title {{ color: #116329; background-color: #e4f7ea; }}
+        .callout-info      {{ border-color: #d0e1fd; border-left-color: #0969da; background-color: #f4f8ff; }}
+        .callout-info      > .callout-title {{ color: #0550ae; background-color: #e8f2ff; }}
 
-        .callout-important {{ border-left-color: #8250df; background-color: #f8f5ff; border-color: #dfd2fb; border-left-color: #8250df; }}
-        .callout-important .callout-title {{ color: #6639ba; background-color: #efe8ff; }}
+        .callout-tip       {{ border-color: #ccead4; border-left-color: #1a7f37; background-color: #f3fbf5; }}
+        .callout-tip       > .callout-title {{ color: #116329; background-color: #e4f7ea; }}
 
-        .callout-warning   {{ border-left-color: #bf8700; background-color: #fffbf0; border-color: #f5df9c; border-left-color: #bf8700; }}
-        .callout-warning   .callout-title {{ color: #9a6700; background-color: #fff3cf; }}
+        .callout-important {{ border-color: #dfd2fb; border-left-color: #8250df; background-color: #f8f5ff; }}
+        .callout-important > .callout-title {{ color: #6639ba; background-color: #efe8ff; }}
 
-        .callout-danger    {{ border-left-color: #cf222e; background-color: #fff5f5; border-color: #f7c6c9; border-left-color: #cf222e; }}
-        .callout-danger    .callout-title {{ color: #a40e26; background-color: #ffe6e8; }}
+        .callout-warning   {{ border-color: #f5df9c; border-left-color: #bf8700; background-color: #fffbf0; }}
+        .callout-warning   > .callout-title {{ color: #9a6700; background-color: #fff3cf; }}
 
-        .callout-faq       {{ border-left-color: #0e7490; background-color: #f2fbfd; border-color: #c2e7f0; border-left-color: #0e7490; }}
-        .callout-faq       .callout-title {{ color: #155e75; background-color: #e1f5fa; }}
+        .callout-danger    {{ border-color: #f7c6c9; border-left-color: #cf222e; background-color: #fff5f5; }}
+        .callout-danger    > .callout-title {{ color: #a40e26; background-color: #ffe6e8; }}
 
-        .callout-example   {{ border-left-color: #4f46e5; background-color: #f5f5ff; border-color: #d4d2fc; border-left-color: #4f46e5; }}
-        .callout-example   .callout-title {{ color: #3730a3; background-color: #eae9fe; }}
+        .callout-faq       {{ border-color: #c2e7f0; border-left-color: #0e7490; background-color: #f2fbfd; }}
+        .callout-faq       > .callout-title {{ color: #155e75; background-color: #e1f5fa; }}
 
-        .callout-quote     {{ border-left-color: #6e7781; background-color: #f6f8fa; border-color: #d8dee4; border-left-color: #6e7781; }}
-        .callout-quote     .callout-title {{ color: #57606a; background-color: #eaeef2; }}
+        .callout-example   {{ border-color: #d4d2fc; border-left-color: #4f46e5; background-color: #f5f5ff; }}
+        .callout-example   > .callout-title {{ color: #3730a3; background-color: #eae9fe; }}
+
+        .callout-quote     {{ border-color: #d8dee4; border-left-color: #6e7781; background-color: #f6f8fa; }}
+        .callout-quote     > .callout-title {{ color: #57606a; background-color: #eaeef2; }}
 
         /* Подсветка Obsidian ==текст== и внешние вики-ссылки */
         mark {{

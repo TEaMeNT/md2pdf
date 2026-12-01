@@ -24,6 +24,7 @@ from md_to_pdf.converter import (
 from md_to_pdf.pipeline import (
     CALLOUT_ICONS,
     CALLOUT_TYPES,
+    TokenVault,
     convert_obsidian_inline,
     embed_images_as_base64,
     extract_obsidian_callouts,
@@ -36,12 +37,13 @@ from md_to_pdf.pipeline import (
     unescape_table_code_pipes,
     unquote_internal_links,
 )
-from md_to_pdf.renderers import get_browser_path
+from md_to_pdf.renderers import get_browser_path, path_to_file_uri
 
 __all__ = [
     "CALLOUT_ICONS",
     "CALLOUT_TYPES",
     "ConversionResult",
+    "TokenVault",
     "convert_md_to_pdf",
     "convert_obsidian_inline",
     "embed_images_as_base64",
@@ -51,6 +53,7 @@ __all__ = [
     "get_browser_path",
     "gfm_slugify",
     "main",
+    "path_to_file_uri",
     "protect_math_and_render",
     "render_markdown_file_to_html",
     "smart_anchor_link_fix",

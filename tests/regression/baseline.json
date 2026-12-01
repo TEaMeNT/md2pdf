@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "source_script": "md_to_pdf.py (original monolith before Stage 0 refactor)",
+  "source_script": "md_to_pdf Stage 1 (parser, math, callouts, images, smart pagination)",
   "documents": {
     "theory_8": {
       "source_path": "c:\\Users\\teament\\Desktop\\xlam\\LLC learning\\8\\theory 8.md",
       "html": {
-        "html_sha256": "37f61e1ad955642222e9302bf6e223a428debd3df7595d8761db652b3d6fc5d8",
+        "html_sha256": "799341bdeade36915dbbb2092f63b1f95f486c68a478c4dad2cc7b2302bd21af",
         "headings_count": 36,
         "headings": [
           "AI-агенты, протокол MCP, Docker и SQLite: создание AI-помощника для управления проектами и задачами (Практическая работа №8)",
@@ -68,7 +68,7 @@
     "rag_study_guide": {
       "source_path": "C:\\Users\\teament\\Desktop\\rag_study_guide.md",
       "html": {
-        "html_sha256": "0686d88ca9dfa18583d4bba6588b87c7beddb61f92c1229a61c0c0a3ac53cc22",
+        "html_sha256": "d4c842f7ba4725d2f6931c59cc120f6fe223ac5b72607129e34c5648a4f1f10a",
         "headings_count": 55,
         "headings": [
           "Методичка по RAG для подготовки к собеседованию",
@@ -137,7 +137,7 @@
         "image_warnings_count": 0
       },
       "pdf": {
-        "page_count": 30,
+        "page_count": 29,
         "link_annotations_total": 13,
         "internal_link_annotations": 13,
         "external_link_annotations": 0,

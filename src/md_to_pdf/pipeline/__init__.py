@@ -16,6 +16,7 @@ from md_to_pdf.pipeline.postprocess import (
 )
 from md_to_pdf.pipeline.protection import (
     ProtectedBlocks,
+    TokenVault,
     mask_protected_blocks,
     restore_code_blocks,
     restore_html_tokens,
@@ -32,6 +33,7 @@ __all__ = [
     "CALLOUT_TYPES",
     "MARKDOWN_EXTENSIONS",
     "ProtectedBlocks",
+    "TokenVault",
     "build_extension_configs",
     "build_full_html",
     "convert_obsidian_inline",
