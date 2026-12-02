@@ -1,11 +1,11 @@
 {
-  "schema_version": 1,
-  "source_script": "md_to_pdf Stage 1 (parser, math, callouts, images, smart pagination)",
+  "schema_version": 2,
+  "source_script": "md_to_pdf Stage 2 (offline assets, CDP renderer, PDF outline, metadata, footers)",
   "documents": {
     "theory_8": {
       "source_path": "c:\\Users\\teament\\Desktop\\xlam\\LLC learning\\8\\theory 8.md",
       "html": {
-        "html_sha256": "799341bdeade36915dbbb2092f63b1f95f486c68a478c4dad2cc7b2302bd21af",
+        "html_sha256": "17959efd56f123f6cccc1a7293d5449548c4e8df10d14016c15bedcb60ae4673",
         "headings_count": 36,
         "headings": [
           "AI-агенты, протокол MCP, Docker и SQLite: создание AI-помощника для управления проектами и задачами (Практическая работа №8)",
@@ -48,6 +48,9 @@
         "callouts_count": 0,
         "mermaid_blocks_count": 0,
         "has_mermaid_script": false,
+        "has_math_script": true,
+        "has_external_cdn": false,
+        "has_ready_hook": true,
         "math_display_count": 1,
         "math_inline_count": 0,
         "base64_images_count": 7,
@@ -62,13 +65,16 @@
         "unexpanded_tokens": [],
         "raw_display_math_count": 0,
         "raw_mermaid_markers": [],
-        "missing_headings": []
+        "missing_headings": [],
+        "outline_count": 36,
+        "metadata_title": "AI-агенты, протокол MCP, Docker и SQLite: создание AI-помощника для управления проектами и задачами (Практическая работа №8)",
+        "has_page_numbers": true
       }
     },
     "rag_study_guide": {
       "source_path": "C:\\Users\\teament\\Desktop\\rag_study_guide.md",
       "html": {
-        "html_sha256": "d4c842f7ba4725d2f6931c59cc120f6fe223ac5b72607129e34c5648a4f1f10a",
+        "html_sha256": "0443b31978927234771b947767c14fc99fcc978e59bb48bc6b10195824ebb217",
         "headings_count": 55,
         "headings": [
           "Методичка по RAG для подготовки к собеседованию",
@@ -130,6 +136,9 @@
         "callouts_count": 39,
         "mermaid_blocks_count": 1,
         "has_mermaid_script": true,
+        "has_math_script": true,
+        "has_external_cdn": false,
+        "has_ready_hook": true,
         "math_display_count": 4,
         "math_inline_count": 48,
         "base64_images_count": 0,
@@ -144,7 +153,10 @@
         "unexpanded_tokens": [],
         "raw_display_math_count": 0,
         "raw_mermaid_markers": [],
-        "missing_headings": []
+        "missing_headings": [],
+        "outline_count": 55,
+        "metadata_title": "Методичка по RAG для подготовки к собеседованию",
+        "has_page_numbers": true
       }
     }
   }

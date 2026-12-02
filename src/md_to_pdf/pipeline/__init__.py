@@ -1,4 +1,10 @@
-from md_to_pdf.pipeline.frontmatter import strip_yaml_frontmatter
+from md_to_pdf.pipeline.frontmatter import (
+    DocumentMetadata,
+    extract_first_h1,
+    parse_yaml_frontmatter,
+    resolve_document_title,
+    strip_yaml_frontmatter,
+)
 from md_to_pdf.pipeline.lists import fix_loose_lists, fix_nested_list_indent
 from md_to_pdf.pipeline.obsidian import (
     CALLOUT_ICONS,
@@ -23,28 +29,36 @@ from md_to_pdf.pipeline.protection import (
 )
 from md_to_pdf.pipeline.render_html import (
     MARKDOWN_EXTENSIONS,
+    RenderedHtml,
     build_extension_configs,
     build_full_html,
     protect_math_and_render,
+    render_markdown_body,
 )
 
 __all__ = [
     "CALLOUT_ICONS",
     "CALLOUT_TYPES",
+    "DocumentMetadata",
     "MARKDOWN_EXTENSIONS",
     "ProtectedBlocks",
+    "RenderedHtml",
     "TokenVault",
     "build_extension_configs",
     "build_full_html",
     "convert_obsidian_inline",
     "embed_images_as_base64",
+    "extract_first_h1",
     "extract_obsidian_callouts",
     "fix_loose_lists",
     "fix_nested_list_indent",
     "gfm_slugify",
     "mask_protected_blocks",
+    "parse_yaml_frontmatter",
     "protect_math_and_render",
     "render_callout",
+    "render_markdown_body",
+    "resolve_document_title",
     "restore_code_blocks",
     "restore_html_tokens",
     "smart_anchor_link_fix",

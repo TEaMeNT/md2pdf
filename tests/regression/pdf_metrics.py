@@ -18,6 +18,9 @@ RAW_MERMAID_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("flowchart LR", re.compile(r"\bflowchart\s+LR\b")),
     ("sequenceDiagram", re.compile(r"\bsequenceDiagram\b")),
 )
+_LOCAL_ASSET_URI_RE = re.compile(
+    r'file:///[^"\'\s]+/(mathjax/[^"\'\s]+|mermaid/[^"\'\s]+)'
+)
 
 
 def extract_headings_from_html(full_html: str) -> list[str]:
@@ -33,23 +36,76 @@ def extract_headings_from_html(full_html: str) -> list[str]:
     return headings
 
 
+def normalize_html_for_hash(full_html: str) -> str:
+    """Нормализует машинозависимые абсолютные file:///-пути к локальному кешу ассетов перед хешированием."""
+    return _LOCAL_ASSET_URI_RE.sub(r"file://<ASSETS>/\1", full_html)
+
+
 def extract_html_metrics(full_html: str, image_warnings: list[str] | None = None) -> dict[str, Any]:
     """Извлекает структурные метрики и инварианты из сгенерированного HTML."""
     body_match = re.search(r"<body\b[^>]*>([\s\S]*?)</body>", full_html, flags=re.IGNORECASE)
     body = body_match.group(1) if body_match else full_html
     headings = extract_headings_from_html(full_html)
+    normalized_html = normalize_html_for_hash(full_html)
     return {
-        "html_sha256": hashlib.sha256(full_html.encode("utf-8")).hexdigest(),
+        "html_sha256": hashlib.sha256(normalized_html.encode("utf-8")).hexdigest(),
         "headings_count": len(headings),
         "headings": headings,
         "callouts_count": len(re.findall(r'class="callout ', body)),
         "mermaid_blocks_count": len(re.findall(r'class="mermaid"', body)),
         "has_mermaid_script": "mermaid.min.js" in full_html,
+        "has_math_script": "MathJax-script" in full_html,
+        "has_external_cdn": "cdn.jsdelivr.net" in full_html,
+        "has_ready_hook": "window.__MD2PDF_READY__" in full_html,
         "math_display_count": len(re.findall(r'class="math-display"', body)),
         "math_inline_count": len(re.findall(r'class="math-inline"', body)),
         "base64_images_count": len(re.findall(r"data:image/", body)),
         "unexpanded_tokens": UNEXPANDED_TOKEN_RE.findall(body),
         "image_warnings_count": len(image_warnings or []),
+    }
+
+
+def _flatten_outline_titles(outline_items: list[Any]) -> list[str]:
+    titles: list[str] = []
+    for item in outline_items:
+        if isinstance(item, list):
+            titles.extend(_flatten_outline_titles(item))
+        else:
+            title = getattr(item, "title", None)
+            if title is None and isinstance(item, dict):
+                title = item.get("/Title")
+            if title:
+                titles.append(re.sub(r"\s+", " ", str(title)).strip())
+    return titles
+
+
+def extract_pdf_outline_titles(reader: PdfReader) -> list[str]:
+    """Извлекает плоский список названий всех закладок PDF (Outline) в порядке обхода."""
+    try:
+        outline = reader.outline
+    except Exception:
+        return []
+    if not outline:
+        return []
+    return _flatten_outline_titles(outline)
+
+
+def extract_pdf_metadata(reader: PdfReader) -> dict[str, str | None]:
+    """Извлекает основные метаданные PDF (/Title, /Author, /Subject, /Keywords)."""
+    meta = reader.metadata or {}
+
+    def _get(key: str) -> str | None:
+        val = meta.get(key)
+        if val is None:
+            return None
+        text = str(val).strip()
+        return text or None
+
+    return {
+        "title": _get("/Title"),
+        "author": _get("/Author"),
+        "subject": _get("/Subject"),
+        "keywords": _get("/Keywords"),
     }
 
 
@@ -65,9 +121,14 @@ def extract_pdf_metrics(
     internal_link_annotations = 0
     external_link_annotations = 0
     text_parts: list[str] = []
+    pages_with_footer_counter = 0
 
-    for page in reader.pages:
-        text_parts.append(page.extract_text() or "")
+    for idx, page in enumerate(reader.pages, start=1):
+        page_text = page.extract_text() or ""
+        text_parts.append(page_text)
+        if f"{idx} / {page_count}" in page_text:
+            pages_with_footer_counter += 1
+
         annots = page.get("/Annots") or []
         for annot_ref in annots:
             annot = annot_ref.get_object()
@@ -100,6 +161,9 @@ def extract_pdf_metrics(
             if compact_heading and compact_heading not in compact_text:
                 missing_headings.append(heading)
 
+    outline_titles = extract_pdf_outline_titles(reader)
+    metadata = extract_pdf_metadata(reader)
+
     return {
         "page_count": page_count,
         "link_annotations_total": link_annotations_total,
@@ -109,4 +173,8 @@ def extract_pdf_metrics(
         "raw_display_math_count": raw_display_math_count,
         "raw_mermaid_markers": raw_mermaid_markers,
         "missing_headings": missing_headings,
+        "outline_count": len(outline_titles),
+        "outline_titles": outline_titles,
+        "metadata": metadata,
+        "has_page_numbers": page_count > 0 and pages_with_footer_counter == page_count,
     }

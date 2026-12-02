@@ -3,9 +3,6 @@ from pygments.formatters import HtmlFormatter
 DOCUMENT_CSS_TEMPLATE = """        @page {{
             size: A4;
             margin: 20mm 15mm 20mm 15mm;
-            @bottom-right {{
-                content: counter(page);
-            }}
         }}
 
         /* КАТЕГОРИЧЕСКИ ОТКЛЮЧАЕМ ПОЛОСЫ ПРОКРУТКИ В PDF */

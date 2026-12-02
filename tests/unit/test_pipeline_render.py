@@ -1,4 +1,9 @@
-from md_to_pdf.pipeline.render_html import build_full_html, protect_math_and_render
+from md_to_pdf.pipeline.frontmatter import DocumentMetadata
+from md_to_pdf.pipeline.render_html import (
+    build_full_html,
+    protect_math_and_render,
+    render_markdown_body,
+)
 
 
 def test_protect_math_and_render_preserves_math_code_callout_and_mermaid():
@@ -29,6 +34,30 @@ def test_protect_math_and_render_preserves_math_code_callout_and_mermaid():
     assert '<span class="math-inline">$E = mc^2$</span>' in html
     assert '<div class="mermaid">\ngraph TD\n  A --&gt; B\n</div>' in html
     assert "XQ" not in html
+
+
+def test_render_markdown_body_tracks_has_math_and_metadata():
+    plain_md = (
+        "---\n"
+        "title: Plain Doc\n"
+        "author: Alice\n"
+        "tags: [notes, docs]\n"
+        "---\n"
+        "# Простой текст\n\n"
+        "Цена 100\\$ и код `$not_math$`.\n"
+        "%%\nСкрытая формула $x + y$\n%%\n"
+    )
+    plain = render_markdown_body(plain_md)
+    assert plain.has_math is False
+    assert plain.has_mermaid is False
+    assert plain.metadata.title == "Plain Doc"
+    assert plain.metadata.author == "Alice"
+    assert plain.metadata.keywords == ["notes", "docs"]
+
+    math_md = "# С формулой\n\nВыражение \\(a^2 + b^2 = c^2\\)."
+    with_math = render_markdown_body(math_md)
+    assert with_math.has_math is True
+    assert with_math.has_mermaid is False
 
 
 def test_callout_renders_fenced_code_mermaid_display_math_and_nested_callout():
@@ -114,4 +143,43 @@ def test_build_full_html_toggles_mermaid_script_escapes_title_and_includes_smart
     assert "overflow-wrap: break-word;" in without_mermaid
     assert ".keep-together" in without_mermaid
     assert "applySmartPagination" in without_mermaid
+    assert "window.__MD2PDF_READY__" in without_mermaid
     assert "ignoreHtmlClass: 'tex2jax_ignore'" in without_mermaid
+
+
+def test_build_full_html_conditional_math_local_assets_and_meta_tags():
+    meta = DocumentMetadata(
+        title="Отчёт",
+        author="Иван <dev>",
+        subject="Описание",
+        keywords=["python", "pdf"],
+    )
+    no_math = build_full_html(
+        "<p>Без формул</p>",
+        title="Отчёт",
+        has_mermaid=False,
+        has_math=False,
+        metadata=meta,
+    )
+    assert "MathJax-script" not in no_math
+    assert "window.MathJax =" not in no_math
+    assert "tex-svg.js" not in no_math
+    assert "cdn.jsdelivr.net" not in no_math
+    assert '<meta name="author" content="Иван &lt;dev&gt;">' in no_math
+    assert '<meta name="description" content="Описание">' in no_math
+    assert '<meta name="keywords" content="python, pdf">' in no_math
+    assert "window.__MD2PDF_READY__" in no_math
+
+    local_both = build_full_html(
+        "<p>С формулами и диаграммой</p>",
+        title="Отчёт",
+        has_mermaid=True,
+        has_math=True,
+        mathjax_src="file:///cache/tex-svg.js",
+        mermaid_src="file:///cache/mermaid.min.js",
+    )
+    assert 'src="file:///cache/tex-svg.js"' in local_both
+    assert 'src="file:///cache/mermaid.min.js"' in local_both
+    assert "cdn.jsdelivr.net" not in local_both
+    assert "window.MathJax.startup.promise" in local_both
+    assert "window.mermaid.run" in local_both

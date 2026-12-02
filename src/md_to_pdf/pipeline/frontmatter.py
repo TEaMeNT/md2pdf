@@ -1,13 +1,137 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import html as html_lib
 import re
+from typing import Any
+
+import yaml
+
+_FRONTMATTER_RE = re.compile(
+    r"\A(?:\ufeff)?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|\Z)"
+)
+_YAML_KEY_RE = re.compile(r"^[A-Za-zА-Яа-я0-9_-]+[ \t]*:", re.MULTILINE)
+_MARKDOWN_HEADING_RE = re.compile(r"^#[ \t]+", re.MULTILINE)
+_FIRST_H1_RE = re.compile(r"<h1\b[^>]*>([\s\S]*?)</h1>", re.IGNORECASE)
 
 
-def strip_yaml_frontmatter(md_text):
-    """Удаляет YAML frontmatter (--- ... ---) в самом начале файла Obsidian."""
-    m = re.match(r'\A(?:\ufeff)?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|\Z)', md_text)
-    if not m:
-        return md_text
-    body = m.group(1)
+@dataclass
+class DocumentMetadata:
+    """Метаданные документа, извлечённые из YAML frontmatter."""
+
+    title: str | None = None
+    author: str | None = None
+    subject: str | None = None
+    keywords: list[str] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+def _normalize_scalar(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (list, tuple)):
+        parts = [str(item).strip() for item in value if item is not None and str(item).strip()]
+        return ", ".join(parts) if parts else None
+    if isinstance(value, dict):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _normalize_keywords(*values: Any) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+
+    def _add(item: str) -> None:
+        cleaned = item.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+
+    for value in values:
+        if value is None or isinstance(value, bool):
+            continue
+        if isinstance(value, (list, tuple, set)):
+            for elem in value:
+                if elem is None or isinstance(elem, (bool, dict)):
+                    continue
+                for piece in str(elem).split(","):
+                    _add(piece)
+        elif not isinstance(value, dict):
+            for piece in str(value).split(","):
+                _add(piece)
+
+    return result
+
+
+def parse_yaml_frontmatter(md_text: str) -> tuple[DocumentMetadata, str]:
+    """
+    Извлекает и удаляет YAML frontmatter (--- ... ---) в самом начале документа.
+    Возвращает кортеж (DocumentMetadata, markdown_without_frontmatter).
+    """
+    match = _FRONTMATTER_RE.match(md_text)
+    if not match:
+        return DocumentMetadata(), md_text
+
+    body = match.group(1)
     # Убеждаемся, что блок действительно похож на YAML (есть key: и нет заголовков #)
-    if re.search(r'^[A-Za-zА-Яа-я0-9_-]+[ \t]*:', body, re.MULTILINE) and not re.search(r'^#[ \t]+', body, re.MULTILINE):
-        return md_text[m.end():]
-    return md_text
+    if not _YAML_KEY_RE.search(body) or _MARKDOWN_HEADING_RE.search(body):
+        return DocumentMetadata(), md_text
+
+    stripped_md = md_text[match.end():]
+    try:
+        parsed = yaml.safe_load(body)
+    except yaml.YAMLError:
+        return DocumentMetadata(), stripped_md
+
+    if not isinstance(parsed, dict):
+        return DocumentMetadata(), stripped_md
+
+    lowered = {str(k).strip().lower(): v for k, v in parsed.items()}
+
+    title = _normalize_scalar(lowered.get("title"))
+    author = _normalize_scalar(lowered.get("author")) or _normalize_scalar(lowered.get("authors"))
+    subject = _normalize_scalar(lowered.get("subject")) or _normalize_scalar(lowered.get("description"))
+    keywords = _normalize_keywords(lowered.get("keywords"), lowered.get("tags"))
+
+    metadata = DocumentMetadata(
+        title=title,
+        author=author,
+        subject=subject,
+        keywords=keywords,
+        raw=parsed,
+    )
+    return metadata, stripped_md
+
+
+def strip_yaml_frontmatter(md_text: str) -> str:
+    """Удаляет YAML frontmatter (--- ... ---) в самом начале файла Obsidian."""
+    _, body = parse_yaml_frontmatter(md_text)
+    return body
+
+
+def extract_first_h1(html_body: str) -> str | None:
+    """Извлекает текстовое содержимое первого заголовка <h1> из HTML-фрагмента."""
+    match = _FIRST_H1_RE.search(html_body)
+    if not match:
+        return None
+    text = html_lib.unescape(re.sub(r"<[^>]+>", "", match.group(1)))
+    text = re.sub(r"\s+", " ", text).strip()
+    return text or None
+
+
+def resolve_document_title(
+    metadata: DocumentMetadata | None,
+    html_body: str,
+    fallback: str,
+) -> str:
+    """
+    Определяет итоговое название документа по приоритету:
+    YAML title -> первый заголовок H1 -> fallback (имя файла без расширения).
+    """
+    if metadata and metadata.title:
+        return metadata.title
+    first_h1 = extract_first_h1(html_body)
+    if first_h1:
+        return first_h1
+    return fallback

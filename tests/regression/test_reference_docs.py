@@ -35,6 +35,9 @@ def test_reference_html_invariants(doc_key: str, doc_spec: dict):
     assert actual["image_warnings_count"] == 0, f"Предупреждения по картинкам: {warnings}"
     assert actual["unexpanded_tokens"] == [], f"Найдены нераскрытые токены: {actual['unexpanded_tokens']}"
     assert has_mermaid == expected_html["has_mermaid_script"]
+    assert actual["has_math_script"] == expected_html["has_math_script"]
+    assert actual["has_external_cdn"] is False
+    assert actual["has_ready_hook"] is True
     assert actual["headings_count"] == expected_html["headings_count"]
     assert actual["headings"] == expected_html["headings"]
     assert actual["callouts_count"] == expected_html["callouts_count"]
@@ -50,18 +53,20 @@ def test_reference_html_invariants(doc_key: str, doc_spec: dict):
 @pytest.mark.pdf
 @pytest.mark.parametrize(("doc_key", "doc_spec"), REFERENCE_PARAMS)
 def test_reference_pdf_matches_baseline(doc_key: str, doc_spec: dict, tmp_path: Path):
-    """Полная регрессионная проверка генерации PDF и сверка метрик с baseline.json."""
+    """Полная регрессионная проверка генерации PDF (в строгом офлайн-режиме CDP) и сверка с baseline.json."""
     source_path = Path(doc_spec["source_path"])
     expected_html = doc_spec["html"]
     expected_pdf = doc_spec["pdf"]
     out_pdf = tmp_path / f"{doc_key}.pdf"
 
-    result = convert_md_to_pdf(source_path, out_pdf)
+    result = convert_md_to_pdf(source_path, out_pdf, offline=True)
 
     assert result.output_path == out_pdf
     assert out_pdf.is_file()
     assert result.warnings == []
     assert result.has_mermaid == expected_html["has_mermaid_script"]
+    assert result.has_math == expected_html["has_math_script"]
+    assert result.renderer == "cdp"
 
     actual_pdf = extract_pdf_metrics(out_pdf, expected_headings=expected_html["headings"])
 
@@ -73,3 +78,7 @@ def test_reference_pdf_matches_baseline(doc_key: str, doc_spec: dict, tmp_path: 
     assert actual_pdf["raw_display_math_count"] == 0
     assert actual_pdf["raw_mermaid_markers"] == []
     assert actual_pdf["missing_headings"] == []
+    assert actual_pdf["outline_count"] == expected_pdf["outline_count"]
+    assert actual_pdf["outline_count"] > 0
+    assert actual_pdf["metadata"]["title"] == expected_pdf["metadata_title"]
+    assert actual_pdf["has_page_numbers"] is True
