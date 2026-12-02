@@ -496,6 +496,7 @@ def _resolve_note_file(
 def resolve_note_transclusions(
     md_text: str,
     *,
+    source_path: str | os.PathLike[str] | None = None,
     base_dir: str | os.PathLike[str] | None = None,
     vault_root: str | os.PathLike[str] | None = None,
     vault_index: dict[str, list[Path]] | None = None,
@@ -508,12 +509,24 @@ def resolve_note_transclusions(
     Рекурсивно раскрывает трансклюзии заметок Obsidian `![[Other Note]]` и `![[Other Note#Section]]`
     вне fenced/inline кода, формул LaTeX и комментариев `%%...%%`.
     Изображения и медиафайлы не затрагиваются.
-    Защищает от циклов (_visited) и превышения глубины (max_depth), записывая предупреждения в warnings.
+    Защищает от циклов (_visited, включая source_path) и превышения глубины (max_depth),
+    записывая предупреждения в warnings.
     """
     if '![[' not in md_text:
         return md_text
 
-    visited = _visited if _visited is not None else frozenset()
+    if _visited is not None:
+        visited = _visited
+    elif source_path is not None:
+        visited = frozenset({Path(os.fspath(source_path)).resolve()})
+    else:
+        visited = frozenset()
+
+    effective_base_dir = (
+        Path(os.fspath(source_path)).resolve().parent
+        if base_dir is None and source_path is not None
+        else base_dir
+    )
     effective_index = vault_index
     index_built = vault_index is not None
 
@@ -554,7 +567,7 @@ def resolve_note_transclusions(
 
         found_path = _resolve_note_file(
             note_part,
-            base_dir=base_dir,
+            base_dir=effective_base_dir,
             vault_root=vault_root,
             vault_index=effective_index,
         )

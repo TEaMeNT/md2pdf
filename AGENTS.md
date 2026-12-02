@@ -6,7 +6,8 @@
 
 ```text
 md_to_pdf/
-├── pyproject.toml                       # Зависимости (markdown, pygments, pypdf, pyyaml, websockets; dev: pytest), CLI `md2pdf`
+├── pyproject.toml                       # Зависимости (markdown, pygments, pypdf, pyyaml, websockets; dev: pytest, pypdfium2, pillow), CLI `md2pdf`
+├── README.md                            # Подробная документация пользователя (CLI, конфиги, темы, синтаксис, архитектура)
 ├── md_to_pdf.py                         # Тонкая обёртка обратной совместимости (`python md_to_pdf.py ...`)
 ├── src/md_to_pdf/
 │   ├── __init__.py                      # Публичный API: convert_md_to_pdf, render_markdown_document, ConversionConfig, BrowserCDPSession, get_theme_css и др.
@@ -35,7 +36,8 @@ md_to_pdf/
         ├── pdf_metrics.py               # Извлечение HTML/PDF-метрик (ссылки, Outline, метаданные, колонтитулы) через pypdf
         ├── test_offline_cdp.py          # Интеграционные тесты строгого офлайн-режима CDP, переиспользования сессии и CLI-fallback
         ├── test_reference_docs.py       # Быстрые HTML-инварианты и `@pytest.mark.pdf` офлайн-регрессия по эталонам
-        └── test_stage3_integration.py   # E2E-тесты Stage 3: приоритет конфигов, batch-режим с одной CDP-сессией, темы, Obsidian/GFM и --strict
+        ├── test_stage3_integration.py   # E2E-тесты Stage 3: приоритет конфигов, batch-режим с одной CDP-сессией, темы, Obsidian/GFM и --strict
+        └── visual_diff.py               # Утилита визуального сравнения PDF / baseline PNG (pypdfium2 + pillow)
 ```
 
 ## Порядок стадий пайплайна (Этапы 1–3)
@@ -99,6 +101,9 @@ uv run pytest -v
 
 # Только PDF-регрессия
 uv run pytest -m pdf -v
+
+# Визуальное попиксельное сравнение двух PDF (или PDF с .artifacts/visual_baseline/)
+uv run python -m tests.regression.visual_diff ref.pdf candidate.pdf --out-dir .artifacts/visual_diff/
 
 # Конвертация через CLI пакета или обёртку обратной совместимости
 uv run md2pdf input.md [output.pdf]

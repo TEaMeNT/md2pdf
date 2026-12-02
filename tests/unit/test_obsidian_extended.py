@@ -382,6 +382,33 @@ def test_resolve_note_transclusions_cycles_depth_siblings_and_missing(tmp_path: 
     assert len(missing_warnings) == 2
 
 
+def test_resolve_note_transclusions_direct_self_reference_via_source_path(tmp_path: Path):
+    from md_to_pdf.converter import render_markdown_document
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    self_note = vault / "Self.md"
+    self_note.write_text("# Заголовок Self\n\nНачало Self.\n\n![[Self]]\n", encoding="utf-8")
+
+    direct_warnings: list[str] = []
+    direct_out = resolve_note_transclusions(
+        self_note.read_text(encoding="utf-8"),
+        source_path=self_note,
+        vault_root=vault,
+        warnings=direct_warnings,
+    )
+    assert direct_out.count("Начало Self.") == 1
+    assert '<span class="obsidian-wikilink">Self</span>' in direct_out
+    assert len(direct_warnings) == 1
+    assert "циклическ" in direct_warnings[0].lower()
+
+    doc = render_markdown_document(self_note, vault_root=vault, embed_notes=True)
+    assert doc.html.count("Начало Self.") == 1
+    assert '<span class="obsidian-wikilink">Self</span>' in doc.html
+    assert len(doc.warnings) == 1
+    assert "циклическ" in doc.warnings[0].lower()
+
+
 # ---------------------------------------------------------------------------
 # 7. Auto-TOC
 # ---------------------------------------------------------------------------

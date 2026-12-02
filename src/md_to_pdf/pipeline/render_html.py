@@ -129,6 +129,7 @@ def _resolve_callout_footnote_refs(html_content: str) -> str:
 def render_markdown_body(
     md_text: str,
     *,
+    source_path: str | os.PathLike[str] | None = None,
     base_dir: str | os.PathLike[str] | None = None,
     vault_root: str | os.PathLike[str] | None = None,
     vault_index: dict[str, list[Path]] | None = None,
@@ -146,6 +147,7 @@ def render_markdown_body(
     if embed_notes:
         md_body = resolve_note_transclusions(
             md_body,
+            source_path=source_path,
             base_dir=base_dir,
             vault_root=vault_root,
             vault_index=vault_index,

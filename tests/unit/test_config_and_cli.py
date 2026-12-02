@@ -382,13 +382,17 @@ def test_cli_single_file_backward_compat_and_keep_html(
 
     def fake_convert(md_path, output_pdf_path, *, config=None, cdp_session=None):
         calls.append((Path(md_path), Path(output_pdf_path), config, cdp_session))
-        Path(output_pdf_path).write_bytes(b"%PDF-1.4")
+        out_file = Path(output_pdf_path)
+        out_file.write_bytes(b"%PDF-1.4")
+        html_content = "<html><body>kept</body></html>"
+        if config is not None and config.keep_html:
+            out_file.with_suffix(".html").write_text(html_content, encoding="utf-8")
         return ConversionResult(
             input_path=Path(md_path),
-            output_path=Path(output_pdf_path),
+            output_path=out_file,
             browser_path="msedge.exe",
             has_mermaid=False,
-            html="<html><body>kept</body></html>",
+            html=html_content,
         )
 
     monkeypatch.setattr(cli, "convert_md_to_pdf", fake_convert)
@@ -413,7 +417,7 @@ def test_cli_single_file_backward_compat_and_keep_html(
 
 
 def test_cli_batch_directory_recursive_glob_out_dir_and_shared_cdp_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     docs_dir = tmp_path / "docs"
     sub_dir = docs_dir / "nested"
@@ -465,7 +469,10 @@ def test_cli_batch_directory_recursive_glob_out_dir_and_shared_cdp_session(
     monkeypatch.setattr(cli, "convert_md_to_pdf", fake_convert)
 
     rc = cli.main([str(docs_dir), "--recursive", "--out-dir", str(out_dir)])
+    captured = capsys.readouterr()
     assert rc == 0
+    assert "обработано файлов: 2" in captured.out
+    assert "с предупреждениями: 0" in captured.out
     assert len(sessions_created) == 1
     session = sessions_created[0]
     assert session.closed is True
@@ -539,6 +546,8 @@ def test_cli_strict_returns_nonzero_and_reports_warnings(
 
     assert rc == 2
     assert "missing.png" in captured.err
+    assert "обработано файлов: 2" in captured.out
+    assert "с предупреждениями: 1" in captured.out
 
 
 def test_cli_watch_polls_reuses_session_handles_errors_and_interrupt(

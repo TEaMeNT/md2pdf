@@ -133,6 +133,7 @@ def render_markdown_document(
     warnings: list[str] = []
     rendered = render_markdown_body(
         md_text,
+        source_path=abs_md_path,
         base_dir=base_dir,
         vault_root=resolved_vault_root,
         vault_index=resolved_vault_index,

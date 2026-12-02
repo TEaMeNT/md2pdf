@@ -381,10 +381,6 @@ def _convert_single_job(
         cdp_session=cdp_session,
         **extra_kwargs,
     )
-    if cfg.keep_html and result.html:
-        html_sidecar = out_path.with_suffix(".html")
-        html_sidecar.parent.mkdir(parents=True, exist_ok=True)
-        html_sidecar.write_text(result.html, encoding="utf-8")
     return list(result.warnings)
 
 
@@ -583,6 +579,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     vault_indexes[vroot] = build_vault_file_index(vroot)
 
     strict_warnings: list[tuple[Path, str]] = []
+    files_with_warnings = 0
     with ExitStack() as stack:
         shared_session: BrowserCDPSession | None = None
         if needs_shared_cdp:
@@ -606,9 +603,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cdp_session=job_session,
                 vault_index=job_vault_index,
             )
+            if warnings:
+                files_with_warnings += 1
             if cfg.strict and warnings:
                 for warning in warnings:
                     strict_warnings.append((md_path, warning))
+
+    if is_batch:
+        print(
+            f"Итого: обработано файлов: {len(jobs)}, "
+            f"с предупреждениями: {files_with_warnings}."
+        )
 
     if strict_warnings:
         for md_path, warning in strict_warnings:
