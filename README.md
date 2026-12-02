@@ -25,11 +25,14 @@
 ### Установка зависимостей и прогрев офлайн-ассетов
 
 ```powershell
-# Установка пакета и зависимостей
+# Установка пакета и зависимостей в локальное окружение проекта
 uv sync
 
 # Установка вместе с dev-инструментами (pytest, pypdfium2, pillow)
 uv sync --extra dev
+
+# (Опционально) Глобальная установка CLI, чтобы запускать `md2pdf` из любой папки
+uv tool install .
 
 # Скачивание и SHA-256 проверка локальных ассетов (MathJax + Mermaid)
 uv run md2pdf --download-assets
@@ -79,7 +82,7 @@ uv run python md_to_pdf.py notes.md output.pdf
 | `--page-size {A4,Letter,A5}` | Размер страницы CSS `@page` (по умолчанию `A4`). |
 | `--landscape` | Альбомная ориентация страницы. |
 | `--margin "<css>"` | Поля страницы `@page` (например, `'15mm 20mm'`). |
-| `--toc` | Автоматически вставляет оглавление по заголовкам `h2..h6`. |
+| `--toc` | Автоматически вставляет оглавление по заголовкам `h2..h3`. |
 | `--frontmatter-header` | Рендерит карточку метаданных из YAML frontmatter в начале документа. |
 | `--vault-root <dir>` | Корневая директория Obsidian vault для поиска изображений и заметок. |
 | `--embed-notes` | Разворачивает трансклюзии заметок `![[Note]]` и `![[Note#Section]]`. |
@@ -189,30 +192,30 @@ pdf:
 
 ```mermaid
 flowchart TD
-    In([📄 Входной Markdown]) --> FM[1. parse_yaml_frontmatter<br/>YAML-шапка и DocumentMetadata]
-    FM --> Tr{--embed-notes?}
-    Tr -->|Да| Emb[2. resolve_note_transclusions<br/>Подстановка !&#91;&#91;Note&#93;&#93; и защита от циклов]
+    In(["📄 Входной Markdown"]) --> FM["1. parse_yaml_frontmatter<br/>YAML-шапка и DocumentMetadata"]
+    FM --> Tr{"--embed-notes?"}
+    Tr -->|Да| Emb["2. resolve_note_transclusions<br/>Подстановка ![[Note]] и защита от циклов"]
     Tr -->|Нет| Seg
     Emb --> Seg
 
-    subgraph Seg [3. Рекурсивный render_segment с общим TokenVault]
+    subgraph Seg ["3. Рекурсивный render_segment с общим TokenVault"]
         direction TB
-        C1[extract_obsidian_callouts<br/>Извлечение > &#91;!type&#93;] --> C2[vault.mask_text<br/>Маскировка Mermaid → код → display/inline LaTeX]
-        C2 --> C3[convert_obsidian_inline + списки<br/>%%...%%, &#91;&#91;...&#93;&#93;, ==...==, ~~...~~, \$]
-        C3 --> C4[vault.restore_code → markdown.markdown<br/>extra, tables, codehilite, toc]
-        C4 --> C5[Рекурсивный рендер callouts + сноски]
+        C1["extract_obsidian_callouts<br/>Извлечение > [!type]"] --> C2["vault.mask_text<br/>Маскировка Mermaid → код → display/inline LaTeX"]
+        C2 --> C3["convert_obsidian_inline + списки<br/>%%...%%, [[...]], ==...==, ~~...~~, $"]
+        C3 --> C4["vault.restore_code → markdown.markdown<br/>extra, tables, codehilite, toc"]
+        C4 --> C5["Рекурсивный рендер callouts + сноски"]
     end
 
-    Seg --> Post[4. Post-processing HTML<br/>has_math/has_mermaid, чекбоксы SVG, якоря, TOC, шапка, base64]
-    Post --> Assets[5. ensure_asset с SHA-256<br/>Локальные MathJax 3.2.2 и Mermaid 11.17.2 при необходимости]
-    Assets --> Build[6. build_full_html<br/>Тема CSS + хук window.__MD2PDF_READY__]
-    Build --> Mode{Режим вывода}
-    Mode -->|--html-only| HtmlOut([🌐 Автономный .html])
-    Mode -->|CDP по умолчанию| CDP[7a. BrowserCDPSession<br/>Строгий офлайн, Page.printToPDF, Outline, колонтитулы]
-    Mode -->|--renderer cli| CLI[7b. Browser CLI fallback<br/>--print-to-pdf во временной папке]
-    CDP --> Meta[8. apply_pdf_metadata<br/>Запись /Title, /Author, /Subject, /Keywords]
+    Seg --> Post["4. Post-processing HTML<br/>has_math/has_mermaid, чекбоксы SVG, якоря, TOC, шапка, base64"]
+    Post --> Assets["5. ensure_asset с SHA-256<br/>Локальные MathJax 3.2.2 и Mermaid 11.17.2 при необходимости"]
+    Assets --> Build["6. build_full_html<br/>Тема CSS + хук window.__MD2PDF_READY__"]
+    Build --> Mode{"Режим вывода"}
+    Mode -->|--html-only| HtmlOut(["🌐 Автономный .html"])
+    Mode -->|CDP по умолчанию| CDP["7a. BrowserCDPSession<br/>Строгий офлайн, Page.printToPDF, Outline, колонтитулы"]
+    Mode -->|--renderer cli| CLI["7b. Browser CLI fallback<br/>--print-to-pdf во временной папке"]
+    CDP --> Meta["8. apply_pdf_metadata<br/>Запись /Title, /Author, /Subject, /Keywords"]
     CLI --> Meta
-    Meta --> PdfOut([📑 Готовый PDF + опциональный .html])
+    Meta --> PdfOut(["📑 Готовый PDF + опциональный .html"])
 
     classDef io fill:#e0f2fe,stroke:#0369a1,stroke-width:2px,color:#0c4a6e
     classDef stage fill:#f0fdf4,stroke:#15803d,stroke-width:1.5px,color:#14532d
