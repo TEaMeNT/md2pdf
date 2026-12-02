@@ -19,30 +19,38 @@
 
 ### Требования
 
-- **Python** `>= 3.11` и менеджер окружений [**uv**](https://docs.astral.sh/uv/)
+- **Git**, **Python** `>= 3.11` и менеджер окружений [**uv**](https://docs.astral.sh/uv/)
 - Установленный **Microsoft Edge** или **Google Chrome** (находится автоматически на Windows/macOS/Linux, либо задаётся через переменную окружения `MD2PDF_BROWSER`)
 
-### Установка зависимостей и прогрев офлайн-ассетов
+### Первичная настройка (клонирование, зависимости и офлайн-ассеты)
 
 ```powershell
-# Установка пакета и зависимостей в локальное окружение проекта
+# 1. Клонировать репозиторий и перейти в папку проекта
+git clone https://github.com/TEaMeNT/md2pdf.git
+cd md2pdf
+
+# 2. Установить зависимости в локальное окружение проекта
 uv sync
 
-# Установка вместе с dev-инструментами (pytest, pypdfium2, pillow)
+# (Для разработки и тестов: pytest, pypdfium2, pillow)
 uv sync --extra dev
 
-# (Опционально) Глобальная установка CLI, чтобы запускать `md2pdf` из любой папки
-uv tool install .
-
-# Скачивание и SHA-256 проверка локальных ассетов (MathJax + Mermaid)
+# 3. Скачать и проверить по SHA-256 локальные офлайн-ассеты (MathJax + Mermaid)
 uv run md2pdf --download-assets
+
+# 4. (Опционально) Установить CLI глобально, чтобы запускать `md2pdf` из любой папки без `uv run`
+uv tool install .
 ```
 
 ### Базовые примеры запуска
 
 ```powershell
-# Одиночный файл (создаст notes.pdf рядом с notes.md)
+# Обычная конвертация одного файла (создаст notes.pdf рядом с notes.md)
 uv run md2pdf notes.md
+
+# Обычная конвертация папки файлов (создаст .pdf рядом с каждым .md; --recursive включает подпапки)
+uv run md2pdf docs/
+uv run md2pdf docs/ --recursive --out-dir dist/
 
 # Явный выходной путь, тема academic и строгий офлайн-режим с заголовком в колонтитуле
 uv run md2pdf notes.md out/report.pdf --offline --theme academic --header-title
