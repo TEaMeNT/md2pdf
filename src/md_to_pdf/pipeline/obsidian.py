@@ -2,17 +2,28 @@ from __future__ import annotations
 
 import html as html_lib
 import os
+from pathlib import Path
 import re
+import secrets
 from typing import Callable
 import markdown
 
+from md_to_pdf.pipeline.frontmatter import strip_yaml_frontmatter
 from md_to_pdf.pipeline.lists import (
     _update_fence_state,
     fix_loose_lists,
     fix_nested_list_indent,
 )
-from md_to_pdf.pipeline.postprocess import gfm_slugify
-from md_to_pdf.pipeline.protection import TokenVault, _INLINE_CODE_RE
+from md_to_pdf.pipeline.postprocess import build_vault_file_index, gfm_slugify
+from md_to_pdf.pipeline.protection import (
+    TokenVault,
+    _DISPLAY_BRACKET_MATH_RE,
+    _DISPLAY_DOLLAR_MATH_RE,
+    _FENCE_OPEN_RE,
+    _INLINE_CODE_RE,
+    _INLINE_DOLLAR_MATH_RE,
+    _INLINE_PAREN_MATH_RE,
+)
 
 # Настройки оформления Obsidian Callouts / GitHub Alerts
 CALLOUT_TYPES = {
@@ -154,6 +165,13 @@ def convert_obsidian_inline(text: str) -> str:
 
     # 4. Подсветка ==текст==
     text = re.sub(r'==(?=\S)(.+?)(?<=\S)==', r'<mark>\1</mark>', text)
+
+    # 5. Зачёркивание ~~текст~~
+    text = re.sub(
+        r'(?<!~)~~(?!~)(?=\S)(.+?)(?<=\S)(?<!~)~~(?!~)',
+        r'<del>\1</del>',
+        text,
+    )
 
     return text
 
@@ -309,3 +327,278 @@ def render_callout(
         f'<div class="callout-body">{body_html}</div>'
         f'</div>'
     )
+
+
+_NON_NOTE_EXTENSIONS = frozenset({
+    '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico', '.tiff', '.tif',
+    '.mp4', '.webm', '.mov', '.avi', '.mkv', '.ogv',
+    '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac',
+    '.pdf', '.canvas',
+})
+_ATX_HEADING_RE = re.compile(r'^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$')
+_EMBED_SYNTAX_RE = re.compile(r'!\[\[([^\]|\n]+?)(?:\|([^\]\n]+))?\]\]')
+_OBSIDIAN_COMMENT_RE = re.compile(r'%%[\s\S]*?%%')
+
+
+def _mask_raw_protected_spans(md_text: str) -> tuple[str, dict[str, str], str]:
+    """
+    Временно заменяет fenced-блоки кода/Mermaid, инлайн-код, формулы LaTeX и комментарии %%...%%
+    на уникальные токены, сохраняя исходный Markdown без искажений для последующего восстановления.
+    """
+    nonce = secrets.token_hex(4).upper()
+    raw_map: dict[str, str] = {}
+    counter = 0
+
+    def _register(raw: str) -> str:
+        nonlocal counter
+        token = f'XQ{nonce}RAW{counter}X'
+        counter += 1
+        raw_map[token] = raw
+        return token
+
+    lines = md_text.split('\n')
+    out_lines: list[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        m = _FENCE_OPEN_RE.match(line.rstrip('\r'))
+        if not m:
+            out_lines.append(line)
+            i += 1
+            continue
+        fence, info = m.group(2), m.group(3)
+        fence_char = fence[0]
+        if fence_char == '`' and '`' in info:
+            out_lines.append(line)
+            i += 1
+            continue
+        close_re = re.compile(rf'^[ \t]*{re.escape(fence_char)}{{{len(fence)},}}[ \t]*$')
+        close_idx: int | None = None
+        for j in range(i + 1, n):
+            if close_re.match(lines[j].rstrip('\r')):
+                close_idx = j
+                break
+        if close_idx is None:
+            out_lines.append(line)
+            i += 1
+            continue
+        out_lines.append(_register('\n'.join(lines[i : close_idx + 1])))
+        i = close_idx + 1
+
+    masked = '\n'.join(out_lines)
+
+    def _mask_prefixed(match: re.Match[str]) -> str:
+        prefix = match.group('prefix')
+        return prefix + _register(match.group(0)[len(prefix):])
+
+    for pattern in (
+        _INLINE_CODE_RE,
+        _DISPLAY_DOLLAR_MATH_RE,
+        _DISPLAY_BRACKET_MATH_RE,
+        _INLINE_PAREN_MATH_RE,
+        _INLINE_DOLLAR_MATH_RE,
+    ):
+        masked = pattern.sub(_mask_prefixed, masked)
+
+    masked = _OBSIDIAN_COMMENT_RE.sub(lambda m: _register(m.group(0)), masked)
+    return masked, raw_map, nonce
+
+
+def _extract_markdown_section(md_body: str, section_name: str) -> str | None:
+    """
+    Извлекает заголовок #section_name и всё его содержимое до следующего заголовка
+    такого же или более высокого уровня (игнорируя # внутри fenced-блоков кода).
+    """
+    target_cf = section_name.strip().casefold()
+    target_slug = gfm_slugify(section_name.strip())
+
+    lines = md_body.split('\n')
+    active_fence: tuple[str, int] | None = None
+    start_idx: int | None = None
+    start_level = 0
+    end_idx = len(lines)
+
+    for idx, line in enumerate(lines):
+        clean = line.rstrip('\r')
+        is_fence, active_fence = _update_fence_state(clean, active_fence, allow_blockquote=False)
+        if is_fence or active_fence is not None:
+            continue
+
+        hm = _ATX_HEADING_RE.match(clean)
+        if not hm:
+            continue
+
+        level = len(hm.group(1))
+        heading_text = hm.group(2).strip()
+
+        if start_idx is None:
+            if heading_text.casefold() == target_cf or (
+                target_slug and gfm_slugify(heading_text) == target_slug
+            ):
+                start_idx = idx
+                start_level = level
+        else:
+            if level <= start_level:
+                end_idx = idx
+                break
+
+    if start_idx is None:
+        return None
+    return '\n'.join(lines[start_idx:end_idx]).strip('\r\n')
+
+
+def _resolve_note_file(
+    note_part: str,
+    *,
+    base_dir: str | os.PathLike[str] | None,
+    vault_root: str | os.PathLike[str] | None,
+    vault_index: dict[str, list[Path]] | None,
+) -> Path | None:
+    rel_target = note_part.strip().replace('\\', '/').lstrip('./')
+    if not rel_target:
+        return None
+
+    if rel_target.lower().endswith('.md'):
+        candidates = [rel_target]
+    else:
+        candidates = [f'{rel_target}.md', rel_target]
+
+    for root in (base_dir, vault_root):
+        if root is None:
+            continue
+        root_path = Path(os.fspath(root))
+        for cand in candidates:
+            candidate_path = root_path / cand
+            if candidate_path.is_file():
+                return candidate_path
+
+    if vault_index:
+        for cand in candidates:
+            posix_cand = cand.lower()
+            if '/' in posix_cand:
+                for p in vault_index.get(posix_cand, []):
+                    if p.is_file():
+                        return p
+                basename = posix_cand.rsplit('/', 1)[-1]
+                suffix = '/' + posix_cand
+                for p in vault_index.get(basename, []):
+                    if p.as_posix().lower().endswith(suffix) and p.is_file():
+                        return p
+            else:
+                for p in vault_index.get(posix_cand, []):
+                    if p.is_file():
+                        return p
+
+    return None
+
+
+def resolve_note_transclusions(
+    md_text: str,
+    *,
+    base_dir: str | os.PathLike[str] | None = None,
+    vault_root: str | os.PathLike[str] | None = None,
+    vault_index: dict[str, list[Path]] | None = None,
+    max_depth: int = 5,
+    warnings: list[str] | None = None,
+    _visited: frozenset[Path] | None = None,
+    _depth: int = 0,
+) -> str:
+    """
+    Рекурсивно раскрывает трансклюзии заметок Obsidian `![[Other Note]]` и `![[Other Note#Section]]`
+    вне fenced/inline кода, формул LaTeX и комментариев `%%...%%`.
+    Изображения и медиафайлы не затрагиваются.
+    Защищает от циклов (_visited) и превышения глубины (max_depth), записывая предупреждения в warnings.
+    """
+    if '![[' not in md_text:
+        return md_text
+
+    visited = _visited if _visited is not None else frozenset()
+    effective_index = vault_index
+    index_built = vault_index is not None
+
+    masked, raw_map, nonce = _mask_raw_protected_spans(md_text)
+
+    def _replace_embed(match: re.Match[str]) -> str:
+        nonlocal effective_index, index_built
+        raw_target = match.group(1).strip()
+        alias = (match.group(2) or '').strip()
+
+        if '#' in raw_target:
+            note_part, section_part = raw_target.split('#', 1)
+            note_part = note_part.strip()
+            section_part = section_part.strip()
+        else:
+            note_part, section_part = raw_target, None
+
+        if not note_part:
+            return match.group(0)
+
+        ext = os.path.splitext(note_part)[1].lower()
+        if ext in _NON_NOTE_EXTENSIONS:
+            return match.group(0)
+
+        label = alias or (f'{note_part} › {section_part}' if section_part else note_part)
+        fallback_html = f'<span class="obsidian-wikilink">{html_lib.escape(label)}</span>'
+
+        if _depth >= max_depth:
+            if warnings is not None:
+                warnings.append(
+                    f'Предупреждение: превышена максимальная глубина встраивания заметок ({max_depth}): {raw_target}'
+                )
+            return fallback_html
+
+        if not index_built and vault_root is not None:
+            effective_index = build_vault_file_index(vault_root)
+            index_built = True
+
+        found_path = _resolve_note_file(
+            note_part,
+            base_dir=base_dir,
+            vault_root=vault_root,
+            vault_index=effective_index,
+        )
+        if found_path is None:
+            if warnings is not None:
+                warnings.append(
+                    f'Предупреждение: заметка для встраивания не найдена: {raw_target}'
+                )
+            return fallback_html
+
+        resolved = found_path.resolve()
+        if resolved in visited:
+            if warnings is not None:
+                warnings.append(
+                    f'Предупреждение: обнаружена циклическая ссылка при встраивании заметки: {raw_target}'
+                )
+            return fallback_html
+
+        note_raw = resolved.read_text(encoding='utf-8')
+        note_body = strip_yaml_frontmatter(note_raw)
+
+        if section_part:
+            extracted = _extract_markdown_section(note_body, section_part)
+            if extracted is None:
+                if warnings is not None:
+                    warnings.append(
+                        f"Предупреждение: раздел '#{section_part}' не найден в заметке {note_part}"
+                    )
+                return fallback_html
+            note_body = extracted
+
+        return resolve_note_transclusions(
+            note_body,
+            base_dir=resolved.parent,
+            vault_root=vault_root,
+            vault_index=effective_index,
+            max_depth=max_depth,
+            warnings=warnings,
+            _visited=visited | {resolved},
+            _depth=_depth + 1,
+        )
+
+    replaced = _EMBED_SYNTAX_RE.sub(_replace_embed, masked)
+    if raw_map:
+        token_re = re.compile(rf'XQ{re.escape(nonce)}RAW\d+X')
+        replaced = token_re.sub(lambda m: raw_map[m.group(0)], replaced)
+    return replaced

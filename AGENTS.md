@@ -9,57 +9,70 @@ md_to_pdf/
 ├── pyproject.toml                       # Зависимости (markdown, pygments, pypdf, pyyaml, websockets; dev: pytest), CLI `md2pdf`
 ├── md_to_pdf.py                         # Тонкая обёртка обратной совместимости (`python md_to_pdf.py ...`)
 ├── src/md_to_pdf/
-│   ├── __init__.py                      # Публичный API: convert_md_to_pdf, render_markdown_document, BrowserCDPSession, download_all_assets и др.
+│   ├── __init__.py                      # Публичный API: convert_md_to_pdf, render_markdown_document, ConversionConfig, BrowserCDPSession, get_theme_css и др.
 │   ├── assets.py                        # Менеджер офлайн-ассетов (MathJax 3.2.2, Mermaid 11.17.2): кеш ~/.cache/md2pdf/assets + SHA-256
-│   ├── cli.py                           # CLI `md2pdf input.md [output.pdf]` + флаги --renderer, --offline, --no-header-footer, --header-title, --download-assets, --assets-dir
+│   ├── config.py                        # ConversionConfig, поиск/загрузка md2pdf.toml и YAML pdf: (CLI > YAML pdf: > md2pdf.toml > defaults)
+│   ├── cli.py                           # CLI `md2pdf` (одиночный/пакетный режим, --recursive, --out-dir, --watch, --theme, --toc, --strict и др.)
 │   ├── converter.py                     # Оркестратор конвертации, `RenderedDocument` и `ConversionResult`
 │   ├── pipeline/
-│   │   ├── frontmatter.py               # DocumentMetadata, parse_yaml_frontmatter, strip_yaml_frontmatter, extract_first_h1, resolve_document_title
+│   │   ├── frontmatter.py               # DocumentMetadata (+date), parse_yaml_frontmatter, render_frontmatter_header, resolve_document_title
 │   │   ├── protection.py                # TokenVault (уникальный nonce на запуск): маскировка Mermaid, кода и LaTeX-формул ($/$$/\(/\[) + восстановление
-│   │   ├── obsidian.py                  # CALLOUT_TYPES/ICONS, convert_obsidian_inline, extract_obsidian_callouts (включая вложенные), render_callout
+│   │   ├── obsidian.py                  # CALLOUT_TYPES/ICONS, convert_obsidian_inline (вкл. ~~del~~), extract_obsidian_callouts, resolve_note_transclusions
 │   │   ├── lists.py                     # fix_nested_list_indent, fix_loose_lists
-│   │   ├── postprocess.py               # gfm_slugify, unescape_table_code_pipes, unquote_internal_links, smart_anchor_link_fix, embed_images_as_base64
+│   │   ├── postprocess.py               # gfm_slugify, convert_task_lists, build_vault_file_index, insert_auto_toc, smart_anchor_link_fix, embed_images_as_base64
 │   │   └── render_html.py               # RenderedHtml, render_markdown_body, protect_math_and_render, build_full_html (window.__MD2PDF_READY__)
 │   ├── styles/
-│   │   └── default.py                   # Print-CSS документа (A4, умная пагинация `.keep-together`, перенос кода/таблиц) и Pygments (`friendly`)
+│   │   ├── default.py                   # Базовый Print-CSS (`github`, A4) и Pygments (`friendly`)
+│   │   └── themes.py                    # Модульные CSS-темы (`github`, `academic`, `compact`, `dark`), параметры `@page`, стили GFM/TOC/шапки/сносок
 │   └── renderers/
 │       ├── browser_cdp.py               # BrowserCDPSession (переиспользуемый Chromium через websockets CDP), PdfRenderOptions, колонтитулы, PDF Outline, строгий офлайн
-│       ├── browser_cli.py               # get_browser_path (Edge/Chrome), path_to_file_uri и fallback render_html_to_pdf (`--print-to-pdf`)
+│       ├── browser_cli.py               # Кроссплатформенный get_browser_path (MD2PDF_BROWSER, PATH, Win/macOS/Linux) и fallback render_html_to_pdf
 │       └── pdf_postprocess.py           # Запись PDF Info-метаданных (/Title, /Author, /Subject, /Keywords) через pypdf с сохранением Outline и ссылок
 └── tests/
-    ├── unit/                            # Юнит-тесты по всем модулям пайплайна, ассетов, CDP, CLI и PDF-метаданных
+    ├── unit/                            # Юнит-тесты пайплайна, тем, конфига/CLI, ассетов, CDP, браузера и PDF-метаданных
     └── regression/
         ├── baseline.json                # Зафиксированные эталонные метрики (HTML + PDF, schema_version=2)
         ├── pdf_metrics.py               # Извлечение HTML/PDF-метрик (ссылки, Outline, метаданные, колонтитулы) через pypdf
         ├── test_offline_cdp.py          # Интеграционные тесты строгого офлайн-режима CDP, переиспользования сессии и CLI-fallback
-        └── test_reference_docs.py       # Быстрые HTML-инварианты и `@pytest.mark.pdf` офлайн-регрессия по эталонам
+        ├── test_reference_docs.py       # Быстрые HTML-инварианты и `@pytest.mark.pdf` офлайн-регрессия по эталонам
+        └── test_stage3_integration.py   # E2E-тесты Stage 3: приоритет конфигов, batch-режим с одной CDP-сессией, темы, Obsidian/GFM и --strict
 ```
 
-## Порядок стадий пайплайна (Этапы 1–2)
+## Порядок стадий пайплайна (Этапы 1–3)
 
 Порядок критичен — изменение последовательности может сломать защиту формул/кода, вложенные callouts или определение `has_math` / `has_mermaid`:
 
-1. `parse_yaml_frontmatter` — извлечение `DocumentMetadata` (`title`, `author`, `subject`/`description`, `tags`/`keywords`) и удаление YAML-шапки в начале файла.
-2. `render_segment` (рекурсивно для корня и вложенных callouts с общим `TokenVault`):
+1. `parse_yaml_frontmatter` — извлечение `DocumentMetadata` (`title`, `author`, `subject`/`description`, `tags`/`keywords`, `date`, `raw`) и удаление YAML-шапки в начале файла.
+2. (Опционально, `embed_notes=True`) `resolve_note_transclusions` — подстановка `![[Note]]` / `![[Note#Section]]` с защитой от циклов и лимитом глубины (до маскировки, вне кода и формул).
+3. `render_segment` (рекурсивно для корня и вложенных callouts с общим `TokenVault`):
    - `extract_obsidian_callouts` — извлечение `> [!type]` (с учётом fenced-кода и `$$...$$` на текущем уровне) до маскировки, чтобы снять префиксы `> ` перед разбором содержимого.
    - `vault.mask_text` — маскировка в строгом порядке:
      - ` ```mermaid ` → `XQ<nonce>MERMAIDBLOCK{n}X`
      - fenced (`` ``` `` / `~~~`) и inline (`` `...` ``) код → `XQ<nonce>CODEBLOCK{n}X`
      - display math (`$$...$$`, `\[...\]`) → `XQ<nonce>MATHDISPLAY{n}X`
      - inline math (`$...$`, `\(...\)`) → `XQ<nonce>MATHINLINE{n}X`
-   - `convert_obsidian_inline` + `_unescape_prose_dollars` — удаление `%%...%%`, преобразование `![[...]]`, `[[...]]`, `==...==`, снятие `\$` только вне кода и формул.
+   - `convert_obsidian_inline` + `_unescape_prose_dollars` — удаление `%%...%%`, преобразование `![[...]]`, `[[...]]`, `==...==`, `~~...~~` (`<del>`), снятие `\$` только вне кода и формул.
    - `fix_nested_list_indent` → `fix_loose_lists` — нормализация списков под Python-Markdown.
    - `vault.restore_code` — возврат блоков кода обратно в Markdown для `fenced_code` / `codehilite`.
-   - `markdown.markdown(...)` — рендер с расширениями `extra`, `tables`, `fenced_code`, `codehilite`, `toc` (`slugify=gfm_slugify`), `sane_lists`.
+   - `markdown.markdown(...)` — рендер с расширениями `extra` (вкл. сноски `[^1]`), `tables`, `fenced_code`, `codehilite`, `toc` (`slugify=gfm_slugify`), `sane_lists`.
    - Рекурсивный рендер фактически оставшихся callouts (callouts внутри удалённых `%%...%%` пропускаются) и подстановка HTML-токенов callouts.
-3. Определение фактического присутствия `has_mermaid` и `has_math` (по оставшимся в HTML токенам), подстановка HTML-токенов `mermaid` → `math`, проверка `vault.assert_no_leaked_tokens(html)`.
-4. HTML-постобработка: `unescape_table_code_pipes` → `unquote_internal_links` → `smart_anchor_link_fix` → `embed_images_as_base64`.
-5. Определение итогового заголовка `resolve_document_title`: `YAML title` → первый `<h1>` → имя файла без расширения.
-6. Резолв локальных офлайн-ассетов (`ensure_asset` с проверкой SHA-256) **только** для фактически используемых библиотек (`has_math` → `mathjax@3.2.2/tex-svg.js`, `has_mermaid` → `mermaid@11.17.2/mermaid.min.js`).
-7. `build_full_html` — сборка автономного HTML с `<meta>`-тегами, локальными `file:///`-скриптами, CSS из `styles/default.py` и детерминированным хуком `window.__MD2PDF_READY__` (`load` → `document.fonts.ready` → `MathJax.startup.promise` → `mermaid.run()` → `applySmartPagination()` → 2 `requestAnimationFrame`).
-8. Печать PDF:
-   - По умолчанию (`renderer="cdp"`): `BrowserCDPSession` запускает/переиспользует headless Edge/Chrome, при `offline=True` блокирует внешнюю сеть (`Network.emulateNetworkConditions(offline=True)` + `Fetch.enable` на `http(s)://*`), ждёт `window.__MD2PDF_READY__`, вызывает `Page.printToPDF` (`displayHeaderFooter`, нижний колонтитул `X / Y`, опциональный верхний заголовок, `generateDocumentOutline=True`, `generateTaggedPDF=True`) и записывает PDF-метаданные через `apply_pdf_metadata_bytes`.
+4. Определение фактического присутствия `has_mermaid` и `has_math` (по оставшимся в HTML токенам), `convert_task_lists` (GFM `- [ ]` / `- [x]` в inline-SVG чекбоксы до восстановления math/mermaid), подстановка HTML-токенов `mermaid` → `math`, проверка `vault.assert_no_leaked_tokens(html)`.
+5. HTML-постобработка: `unescape_table_code_pipes` → `unquote_internal_links` → `smart_anchor_link_fix` (с предупреждениями о битых якорях) → опционально `insert_auto_toc` и `render_frontmatter_header` → `embed_images_as_base64` (с опциональным поиском по `vault_root` / `vault_index`).
+6. Определение итогового заголовка `resolve_document_title`: `YAML title` → первый `<h1>` → имя файла без расширения.
+7. Резолв локальных офлайн-ассетов (`ensure_asset` с проверкой SHA-256) **только** для фактически используемых библиотек (`has_math` → `mathjax@3.2.2/tex-svg.js`, `has_mermaid` → `mermaid@11.17.2/mermaid.min.js`).
+8. `build_full_html` — сборка автономного HTML с `<meta>`-тегами, локальными `file:///`-скриптами, CSS из выбранной темы (`get_theme_css` — для дефолтного `github` без расширенной разметки байт-в-байт совместимо со Stage 2) и детерминированным хуком `window.__MD2PDF_READY__` (`load` → `document.fonts.ready` → `MathJax.startup.promise` → `mermaid.run()` → `applySmartPagination()` → 2 `requestAnimationFrame`).
+9. Вывод результата:
+   - При `html_only=True`: запись автономного HTML без запуска браузера.
+   - По умолчанию (`renderer="cdp"`): `BrowserCDPSession` запускает/переиспользует headless Edge/Chrome (в batch/`--watch` одна сессия на весь запуск), при `offline=True` блокирует внешнюю сеть (`Network.emulateNetworkConditions(offline=True)` + `Fetch.enable` на `http(s)://*`), ждёт `window.__MD2PDF_READY__`, вызывает `Page.printToPDF` (`displayHeaderFooter`, нижний колонтитул `X / Y`, опциональный верхний заголовок, `generateDocumentOutline=True`, `generateTaggedPDF=True`) и записывает PDF-метаданные через `apply_pdf_metadata_bytes`.
    - Fallback (`renderer="cli"`): `render_html_to_pdf` (`--print-to-pdf` в изолированной `TemporaryDirectory`) + `apply_pdf_metadata_file`.
+   - При `keep_html=True`: сохранение sidecar `.html` рядом с PDF.
+
+## Конфигурация и темы (Этап 3)
+
+- **Приоритет настроек:** `CLI-флаги > YAML pdf: > md2pdf.toml > defaults`.
+- **Поиск TOML:** `--config <path>` → `doc_dir/md2pdf.toml` → `cwd/md2pdf.toml` → `~/.config/md2pdf/config.toml` (плоские ключи или секции `[md2pdf]`, `[pdf]`, `[page]`, `[obsidian]`).
+- **Темы:** `github` (по умолчанию), `academic`, `compact`, `dark`.
+- **Страница:** `--page-size A4|Letter|A5`, `--landscape`, `--margin "..."`, `--css custom.css`.
 
 ## Офлайн-ассеты
 
@@ -89,7 +102,9 @@ uv run pytest -m pdf -v
 
 # Конвертация через CLI пакета или обёртку обратной совместимости
 uv run md2pdf input.md [output.pdf]
-uv run md2pdf input.md output.pdf --offline --header-title
+uv run md2pdf input.md output.pdf --offline --header-title --theme academic
+uv run md2pdf docs/ --recursive --out-dir out/ --toc --frontmatter-header --strict
+uv run md2pdf notes.md --watch --theme dark
 uv run md2pdf input.md output.pdf --renderer cli
 uv run python md_to_pdf.py input.md [output.pdf]
 ```

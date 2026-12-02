@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import datetime
 import html as html_lib
 import re
 from typing import Any
@@ -24,6 +25,13 @@ class DocumentMetadata:
     subject: str | None = None
     keywords: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    date: str | None = None
+
+
+def _normalize_date(value: Any) -> str | None:
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    return _normalize_scalar(value)
 
 
 def _normalize_scalar(value: Any) -> str | None:
@@ -93,6 +101,7 @@ def parse_yaml_frontmatter(md_text: str) -> tuple[DocumentMetadata, str]:
     author = _normalize_scalar(lowered.get("author")) or _normalize_scalar(lowered.get("authors"))
     subject = _normalize_scalar(lowered.get("subject")) or _normalize_scalar(lowered.get("description"))
     keywords = _normalize_keywords(lowered.get("keywords"), lowered.get("tags"))
+    date = _normalize_date(lowered.get("date"))
 
     metadata = DocumentMetadata(
         title=title,
@@ -100,6 +109,7 @@ def parse_yaml_frontmatter(md_text: str) -> tuple[DocumentMetadata, str]:
         subject=subject,
         keywords=keywords,
         raw=parsed,
+        date=date,
     )
     return metadata, stripped_md
 
@@ -135,3 +145,51 @@ def resolve_document_title(
     if first_h1:
         return first_h1
     return fallback
+
+
+def render_frontmatter_header(
+    metadata: DocumentMetadata,
+    *,
+    fallback_title: str | None = None,
+) -> str:
+    """
+    Рендерит шапку документа из метаданных YAML frontmatter в HTML.
+    Использует <div class="frontmatter-title"> вместо <h1>, чтобы не влиять
+    на extract_first_h1(), счётчик заголовков и PDF Outline.
+    Возвращает пустую строку, если нет отображаемых полей.
+    """
+    title = metadata.title or (fallback_title.strip() if fallback_title else None)
+    author = metadata.author
+    date = metadata.date
+    description = metadata.subject
+    tags = metadata.keywords
+
+    if not any((title, author, date, description, tags)):
+        return ""
+
+    parts: list[str] = ['<header class="frontmatter-header">']
+    if title:
+        parts.append(f'<div class="frontmatter-title">{html_lib.escape(title)}</div>')
+    if author or date:
+        meta_parts: list[str] = []
+        if author:
+            meta_parts.append(
+                f'<span class="frontmatter-author">{html_lib.escape(author)}</span>'
+            )
+        if date:
+            meta_parts.append(
+                f'<span class="frontmatter-date">{html_lib.escape(date)}</span>'
+            )
+        parts.append(f'<div class="frontmatter-meta">{"".join(meta_parts)}</div>')
+    if description:
+        parts.append(
+            f'<div class="frontmatter-description">{html_lib.escape(description)}</div>'
+        )
+    if tags:
+        badges = "".join(
+            f'<span class="frontmatter-tag">{html_lib.escape(tag)}</span>'
+            for tag in tags
+        )
+        parts.append(f'<div class="frontmatter-tags">{badges}</div>')
+    parts.append("</header>")
+    return "\n".join(parts)

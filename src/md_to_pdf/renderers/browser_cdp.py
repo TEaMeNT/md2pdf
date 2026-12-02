@@ -19,6 +19,7 @@ from typing import Any
 from websockets.sync.client import ClientConnection, connect as ws_connect
 
 from md_to_pdf.pipeline.frontmatter import DocumentMetadata
+from md_to_pdf.styles import DEFAULT_THEME, get_theme_header_footer_colors
 from md_to_pdf.renderers.browser_cli import (
     DEFAULT_RENDER_TIMEOUT_SECONDS,
     _is_file_locked,
@@ -48,6 +49,7 @@ class PdfRenderOptions:
     timeout: float = DEFAULT_RENDER_TIMEOUT_SECONDS
     title: str | None = None
     metadata: DocumentMetadata | None = None
+    theme: str = DEFAULT_THEME
 
 
 @dataclass
@@ -66,7 +68,11 @@ def _truncate_header_title(title: str, max_chars: int = _MAX_HEADER_TITLE_CHARS)
     return clean[: max_chars - 1].rstrip() + "…"
 
 
-def build_header_template(header_title: str | None = None) -> str:
+def build_header_template(
+    header_title: str | None = None,
+    *,
+    theme: str = DEFAULT_THEME,
+) -> str:
     """
     Формирует HTML-шаблон верхнего колонтитула для Page.printToPDF.
     Если header_title не задан, возвращает пустой ненулевой маркер, чтобы Chromium
@@ -74,10 +80,11 @@ def build_header_template(header_title: str | None = None) -> str:
     """
     if not header_title or not header_title.strip():
         return "<span></span>"
+    header_color, _ = get_theme_header_footer_colors(theme)
     escaped = html_lib.escape(_truncate_header_title(header_title))
     return (
         '<div style="width:100%; font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\','
-        "Helvetica,Arial,sans-serif; font-size:8pt; color:#8c959f; "
+        f"Helvetica,Arial,sans-serif; font-size:8pt; color:{header_color}; "
         'padding:0 15mm; box-sizing:border-box; display:flex; justify-content:flex-start; '
         'align-items:center; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">'
         f"<span>{escaped}</span>"
@@ -85,11 +92,12 @@ def build_header_template(header_title: str | None = None) -> str:
     )
 
 
-def build_footer_template() -> str:
+def build_footer_template(*, theme: str = DEFAULT_THEME) -> str:
     """Формирует минималистичный HTML-шаблон нижнего колонтитула «X / Y»."""
+    _, footer_color = get_theme_header_footer_colors(theme)
     return (
         '<div style="width:100%; font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\','
-        "Helvetica,Arial,sans-serif; font-size:8.5pt; color:#6e7781; "
+        f"Helvetica,Arial,sans-serif; font-size:8.5pt; color:{footer_color}; "
         'padding:0 15mm; box-sizing:border-box; display:flex; justify-content:flex-end; '
         'align-items:center;">'
         '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span>'
@@ -521,8 +529,11 @@ class BrowserCDPSession:
                     "generateTaggedPDF": opts.generate_tagged_pdf,
                 }
                 if opts.display_header_footer:
-                    print_params["headerTemplate"] = build_header_template(opts.header_title)
-                    print_params["footerTemplate"] = build_footer_template()
+                    print_params["headerTemplate"] = build_header_template(
+                        opts.header_title,
+                        theme=opts.theme,
+                    )
+                    print_params["footerTemplate"] = build_footer_template(theme=opts.theme)
 
                 pdf_res = self.send(
                     "Page.printToPDF",

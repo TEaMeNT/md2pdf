@@ -2,25 +2,39 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import html as html_lib
+import os
+from pathlib import Path
 import re
 import markdown
 
 from md_to_pdf.assets import ASSETS
-from md_to_pdf.pipeline.frontmatter import DocumentMetadata, parse_yaml_frontmatter
+from md_to_pdf.pipeline.frontmatter import (
+    DocumentMetadata,
+    parse_yaml_frontmatter,
+    render_frontmatter_header,
+)
 from md_to_pdf.pipeline.lists import fix_loose_lists, fix_nested_list_indent
 from md_to_pdf.pipeline.obsidian import (
     convert_obsidian_inline,
     extract_obsidian_callouts,
     render_callout,
+    resolve_note_transclusions,
 )
 from md_to_pdf.pipeline.postprocess import (
+    convert_task_lists,
     gfm_slugify,
+    insert_auto_toc,
     smart_anchor_link_fix,
     unescape_table_code_pipes,
     unquote_internal_links,
 )
 from md_to_pdf.pipeline.protection import TokenVault
-from md_to_pdf.styles.default import get_document_css, get_pygments_css
+from md_to_pdf.styles import (
+    DEFAULT_MARGIN,
+    DEFAULT_PAGE_SIZE,
+    DEFAULT_THEME,
+    get_theme_css,
+)
 
 MARKDOWN_EXTENSIONS = [
     'extra',
@@ -63,12 +77,80 @@ def _unescape_prose_dollars(text: str) -> str:
     return re.sub(r'(?<!\\)((?:\\\\)*)\\\$', r'\1$', text)
 
 
-def render_markdown_body(md_text: str) -> RenderedHtml:
+_FOOTNOTE_ITEM_ID_RE = re.compile(r'<li\b[^>]*\bid=["\']fn:([^"\']+)["\']', re.IGNORECASE)
+_CODE_OR_PRE_HTML_RE = re.compile(r'(<pre\b[\s\S]*?</pre>|<code\b[\s\S]*?</code>)', re.IGNORECASE)
+
+
+def _resolve_callout_footnote_refs(html_content: str) -> str:
+    """
+    Разрешает ссылки на сноски [^id] внутри callouts (которые рендерятся отдельно от корневого
+    Markdown-документа и поэтому не видят корневых определений [^id]: ...).
+    Не затрагивает теги <pre> и <code>.
+    """
+    if '<div class="footnote">' not in html_content:
+        return html_content
+
+    fn_map: dict[str, int] = {}
+    for idx, fn_id in enumerate(_FOOTNOTE_ITEM_ID_RE.findall(html_content), start=1):
+        fn_map.setdefault(fn_id, idx)
+
+    if not fn_map:
+        return html_content
+
+    id_pattern = "|".join(re.escape(k) for k in sorted(fn_map, key=len, reverse=True))
+    ref_re = re.compile(rf'\[\^({id_pattern})\]')
+    existing_fnrefs: set[str] = set(re.findall(r'\bid=["\'](fnref[^"\']*)["\']', html_content))
+
+    def replace_outside_code(segment: str) -> str:
+        def repl(m: re.Match[str]) -> str:
+            fn_id = m.group(1)
+            fn_num = fn_map[fn_id]
+            esc_id = html_lib.escape(fn_id, quote=True)
+            base_ref_id = f"fnref:{fn_id}"
+            if base_ref_id not in existing_fnrefs:
+                ref_id = base_ref_id
+            else:
+                suffix = 2
+                while f"fnref{suffix}:{fn_id}" in existing_fnrefs:
+                    suffix += 1
+                ref_id = f"fnref{suffix}:{fn_id}"
+            existing_fnrefs.add(ref_id)
+            esc_ref_id = html_lib.escape(ref_id, quote=True)
+            return f'<sup id="{esc_ref_id}"><a class="footnote-ref" href="#fn:{esc_id}">{fn_num}</a></sup>'
+
+        return ref_re.sub(repl, segment)
+
+    parts = _CODE_OR_PRE_HTML_RE.split(html_content)
+    for idx in range(0, len(parts), 2):
+        parts[idx] = replace_outside_code(parts[idx])
+    return "".join(parts)
+
+
+def render_markdown_body(
+    md_text: str,
+    *,
+    base_dir: str | os.PathLike[str] | None = None,
+    vault_root: str | os.PathLike[str] | None = None,
+    vault_index: dict[str, list[Path]] | None = None,
+    embed_notes: bool = False,
+    auto_toc: bool = False,
+    show_frontmatter_header: bool = False,
+    warnings: list[str] | None = None,
+) -> RenderedHtml:
     """
     Парсит YAML frontmatter, защищает формулы LaTeX, блоки кода и Mermaid от парсера Markdown,
     поддерживает стандартный Markdown и синтаксис Obsidian и возвращает RenderedHtml.
     """
     metadata, md_body = parse_yaml_frontmatter(md_text)
+
+    if embed_notes:
+        md_body = resolve_note_transclusions(
+            md_body,
+            base_dir=base_dir,
+            vault_root=vault_root,
+            vault_index=vault_index,
+            warnings=warnings,
+        )
 
     vault = TokenVault()
     extensions = list(MARKDOWN_EXTENSIONS)
@@ -128,13 +210,24 @@ def render_markdown_body(md_text: str) -> RenderedHtml:
     has_mermaid = any(token in html for token in vault.mermaid_blocks)
     has_math = any(token in html for token in vault.math_blocks)
 
+    html = _resolve_callout_footnote_refs(html)
+    html = convert_task_lists(html)
+
     html = vault.restore_html(html, vault.mermaid_blocks)
     html = vault.restore_html(html, vault.math_blocks)
     vault.assert_no_leaked_tokens(html)
 
     html = unescape_table_code_pipes(html)
     html = unquote_internal_links(html)
-    html = smart_anchor_link_fix(html)
+    html = smart_anchor_link_fix(html, warnings=warnings)
+
+    if auto_toc:
+        html = insert_auto_toc(html)
+
+    if show_frontmatter_header:
+        fm_header = render_frontmatter_header(metadata)
+        if fm_header:
+            html = f"{fm_header}\n{html}"
 
     return RenderedHtml(
         html=html,
@@ -167,6 +260,15 @@ def _build_meta_tags(metadata: DocumentMetadata | None) -> str:
     return ("\n" + "\n".join(tags)) if tags else ""
 
 
+_EXTENDED_HTML_MARKERS: tuple[str, ...] = (
+    'class="task-list-item',
+    "<del>",
+    'class="footnote"',
+    'class="auto-toc"',
+    'class="frontmatter-header"',
+)
+
+
 def build_full_html(
     html_body: str,
     *,
@@ -177,13 +279,46 @@ def build_full_html(
     mermaid_src: str | None = None,
     metadata: DocumentMetadata | None = None,
     pygments_css: str | None = None,
+    theme: str = DEFAULT_THEME,
+    page_size: str = DEFAULT_PAGE_SIZE,
+    landscape: bool = False,
+    margin: str | None = None,
+    custom_css: str | None = None,
+    document_css: str | None = None,
+    mermaid_theme: str | None = None,
 ) -> str:
     """
     Собирает итоговый автономный HTML-документ с условным подключением MathJax 3 и Mermaid 11,
-    CSS, умной пагинацией и детерминированным хуком готовности window.__MD2PDF_READY__.
+    CSS-темой, умной пагинацией и детерминированным хуком готовности window.__MD2PDF_READY__.
     """
-    if pygments_css is None:
-        pygments_css = get_pygments_css()
+    normalized_theme = theme.strip().lower()
+    if document_css is None:
+        normalized_margin = margin.strip() if (margin is not None and margin.strip()) else None
+        has_extended_markup = any(marker in html_body for marker in _EXTENDED_HTML_MARKERS)
+        is_default_github = (
+            normalized_theme == DEFAULT_THEME
+            and page_size.strip().upper() == DEFAULT_PAGE_SIZE
+            and not landscape
+            and normalized_margin in (None, DEFAULT_MARGIN)
+            and not (custom_css and custom_css.strip())
+            and not has_extended_markup
+        )
+        document_css = get_theme_css(
+            theme,
+            page_size=page_size,
+            landscape=landscape,
+            margin=margin,
+            custom_css=custom_css,
+            pygments_css=pygments_css,
+            include_extended_styles=not is_default_github,
+        )
+
+    resolved_mermaid_theme = (
+        mermaid_theme
+        if mermaid_theme is not None
+        else ("dark" if normalized_theme == "dark" else "default")
+    )
+    safe_mermaid_theme = re.sub(r"[^A-Za-z0-9_-]", "", resolved_mermaid_theme) or "default"
 
     escaped_title = html_lib.escape(str(title))
     meta_tags = _build_meta_tags(metadata)
@@ -215,13 +350,18 @@ def build_full_html(
     mermaid_block = ""
     if has_mermaid:
         resolved_mermaid_src = html_lib.escape(mermaid_src or ASSETS["mermaid"].url, quote=True)
+        init_override = ""
+        if safe_mermaid_theme != "default":
+            init_override = (
+                f"\n    <script>if (window.mermaid) {{ window.mermaid.initialize({{ "
+                f"startOnLoad: false, theme: '{safe_mermaid_theme}', securityLevel: 'loose', "
+                f"flowchart: {{ useMaxWidth: true, htmlLabels: true }} }}); }}</script>"
+            )
         mermaid_block = f"""
-    <script id="Mermaid-script" src="{resolved_mermaid_src}"></script>"""
+    <script id="Mermaid-script" src="{resolved_mermaid_src}"></script>{init_override}"""
 
     has_math_js = "true" if has_math else "false"
     has_mermaid_js = "true" if has_mermaid else "false"
-
-    document_css = get_document_css(pygments_css)
 
     return f"""<!DOCTYPE html>
 <html lang="ru">
@@ -287,7 +427,7 @@ def build_full_html(
             if (HAS_MERMAID && window.mermaid) {{
                 window.mermaid.initialize({{
                     startOnLoad: false,
-                    theme: 'default',
+                    theme: '{safe_mermaid_theme}',
                     securityLevel: 'loose',
                     flowchart: {{ useMaxWidth: true, htmlLabels: true }}
                 }});

@@ -2,10 +2,26 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 
 DEFAULT_RENDER_TIMEOUT_SECONDS: float = 120.0
+BROWSER_ENV_VAR: str = "MD2PDF_BROWSER"
+
+_BROWSER_COMMAND_NAMES: tuple[str, ...] = (
+    "msedge",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "google-chrome",
+    "google-chrome-stable",
+    "chrome",
+    "chromium",
+    "chromium-browser",
+    "brave",
+    "brave-browser",
+)
 
 _LOCK_ERROR_MARKERS = (
     "permission denied",
@@ -19,17 +35,68 @@ _LOCK_ERROR_MARKERS = (
 )
 
 
+def _platform_browser_candidates(platform: str) -> list[str]:
+    if platform == "win32":
+        return [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+            os.path.expandvars(r"%ProgramFiles(x86)%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ]
+    if platform == "darwin":
+        return [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            os.path.expanduser("~/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            os.path.expanduser("~/Applications/Chromium.app/Contents/MacOS/Chromium"),
+            os.path.expanduser("~/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+        ]
+    if platform.startswith("linux"):
+        return [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/snap/bin/chromium",
+            "/usr/bin/microsoft-edge",
+            "/usr/bin/microsoft-edge-stable",
+            "/usr/bin/brave-browser",
+            "/opt/google/chrome/chrome",
+            "/opt/microsoft/msedge/msedge",
+        ]
+    return []
+
+
 def get_browser_path() -> str | None:
-    """Находит установленный Chromium-браузер (Edge или Chrome) в Windows."""
-    paths = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
-        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
-    ]
-    for p in paths:
+    """
+    Находит установленный Chromium-браузер (Edge, Chrome, Chromium или Brave):
+    1. Переменная окружения MD2PDF_BROWSER (путь к файлу или команда в PATH)
+    2. Поиск бинарников в PATH через shutil.which
+    3. Стандартные пути для Windows, macOS и Linux
+    """
+    env_browser = os.environ.get(BROWSER_ENV_VAR, "").strip()
+    if env_browser:
+        expanded = os.path.expanduser(os.path.expandvars(env_browser))
+        if os.path.isfile(expanded):
+            return expanded
+        found_env = shutil.which(expanded)
+        if found_env:
+            return found_env
+
+    for cmd_name in _BROWSER_COMMAND_NAMES:
+        found = shutil.which(cmd_name)
+        if found:
+            return found
+
+    for p in _platform_browser_candidates(sys.platform):
         if os.path.isfile(p):
             return p
     return None
